@@ -1,0 +1,566 @@
+# ZayWal: Business Logic Specification
+
+Version: 0.5 (draft) | Status: For review | Audience: iOS, Android, Backend
+
+Development process for all platforms: see `SDLC.md` in this folder. Changes to a business rule must update this file and its change log in the same PR as the spec.
+
+A shared-expense **tracking** app for people who live together and cook together. Each round the Space Owner (or another collector) collects a **custom top-up amount** in cash, in person. Groceries are paid from that money and **costs are cut from it automatically**. The app splits the **actual** cost fairly by **person-days** (someone absent for a day does not pay for that day) and shows the total cost against the money available: **green** when it fits, **red with the over amount** when it does not. If a collector temporarily pays from their own pocket (an **Advance**), the app records it and asks for it back in the next top-up request.
+
+**The app is a ledger, not a wallet.** No money moves inside the app. Collectors collect and hold cash personally, and the app records it, calculates, and notifies.
+
+Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **[DECIDED]** were confirmed by the product owner. Review all **[DEFAULT]** items in section 15.
+
+---
+
+## 1. Goals and Non-Goals
+
+**Goals**
+- Replace manual tracking and calculation of shared household food costs.
+- Let every member enter data, with everyone notified of changes.
+- Produce a fair, explainable amount per member each week, including partial attendance.
+- Track the shared Fund, advances, and who has paid each weekly collection.
+- Keep an audit trail so disputes can be resolved without arguments.
+
+**Non-goals (v1)**
+- Moving or holding money (no in-app wallet, payments, or bank links).
+- Receipt OCR, recipe planning, multi-currency conversion.
+- Per-meal tracking (v1 tracks per day, see 7.1).
+
+---
+
+## 2. Glossary
+
+| Term | Meaning |
+|---|---|
+| Space | A shared household group, such as "Our House". All data lives inside a space. |
+| Member | A user's membership in a space. A user can belong to many spaces. |
+| Active member | Member currently in the space. |
+| Former member | Member who left or was removed. Stays in history up to the leave date. |
+| Cycle | A billing period, default 7 days. |
+| Top-up amount | What a collector asks members to put in. **Custom each time**, not a fixed price and not a refill target. |
+| Over amount | How much the actual cost exceeds the available money. Shown in red. Equals the outstanding Advances. |
+| Collector | A member who collects top-ups and holds cash. Default is the Space Owner. A responsibility, not an RBAC role. |
+| Top-up | Money a member hands to a collector for the Fund. Recorded by the collector. |
+| Fund (F) | The ledger balance of collected money not yet spent. Never negative. |
+| Advance | Money a member spent from their own pocket for the group, which the Fund still owes back. |
+| Expense | A recorded cost, with a payer, an allocation, and a funding source. |
+| Person-day | One member being present for one day. |
+| Share | The part of the actual cost charged to one member. |
+| Balance | For one member: money paid in minus shares charged. Positive is a credit, negative means they owe. |
+| Request | What one member is asked to pay in a top-up request: their own overage plus any custom extra. |
+| Collection round | The recurring event (default Sunday) where members are asked to top up. |
+
+---
+
+## 3. Actors and Roles (RBAC)
+
+### 3.1 Roles
+
+| Role | Description |
+|---|---|
+| **Space Owner** | Creator of the space by default. Full control. Exactly one per space. |
+| **Editor** | **Default role for every new member** [DECIDED]. Can add and edit data. |
+| **Viewer** | Read-only. Still charged shares if present. |
+
+### 3.2 Collectors (a responsibility, separate from roles) [DECIDED]
+
+- The **Space Owner is the default and only collector** when a space is created.
+- The Owner can **transfer, add, or remove** collectors (any active member can be one). There is always at least one.
+- A collector can: record top-ups received, record advance repayments and payouts, hand over cash to another collector (a recorded entry), and send top-up requests.
+- Removing a collector who still holds a recorded cash balance requires a recorded handover first (7.11).
+
+### 3.3 Permission matrix
+
+| Action | Owner | Editor | Viewer |
+|---|:-:|:-:|:-:|
+| View expenses, attendance, balances, history | Yes | Yes | Yes |
+| Add expense | Yes | Yes | No |
+| Edit / delete **own** expense | Yes | Yes | No |
+| Edit / delete **others'** expense | Yes | Yes [DEFAULT, see 5.3] | No |
+| Set attendance for self | Yes | Yes | No |
+| Set attendance for others | Yes | Yes [DEFAULT] | No |
+| Create invite link / QR | Yes | Yes [DEFAULT] | No |
+| Change a member's role | Yes | No | No |
+| Close cycle / generate collection plan | Yes | Yes [DEFAULT] | No |
+| Adjust a member's due manually (with reason) | Yes | Yes [DEFAULT] | No |
+| Record top-up received, payout, handover | Collector only | Collector only | Collector only |
+| Send top-up request notification | Collector only | Collector only | Collector only |
+| Tell collector "I have paid" | Yes | Yes | Yes |
+| Appoint / remove collectors | Yes | No | No |
+| Set collection day and default top-up suggestion | Yes | No | No |
+| Start removal request / vote | Yes | Yes | Yes [DEFAULT] |
+| Rename space / change settings | Yes | No | No |
+| Transfer ownership | Yes | No | No |
+| Delete space | Yes | No | No |
+| Leave space voluntarily | Yes (after transferring ownership) | Yes | Yes |
+
+**Rules**
+- R-ROLE-1: Every member has exactly one role per space.
+- R-ROLE-2: Exactly one Owner. Ownership changes only by explicit transfer (see 10.3).
+- R-ROLE-3: Roles and collector rights are enforced on the **server**. Clients hide UI but never rely on it.
+- R-ROLE-4: Role controls data-entry rights, not cost liability. A Viewer present on a day is still charged for it.
+
+---
+
+## 4. Account and Authentication
+
+- Sign up and password reset verify the email with a one-time code (OTP) sent by email. The OTP is 6 digits and expires after **2 minutes** [DECIDED]. Resend is allowed after 60 seconds, and 5 wrong attempts lock the code. Log in is email + password, with no OTP. Details: `features/auth/spec.md`.
+- Sign up / log in via email + password, plus Apple Sign In (required on iOS if any third-party login is offered) and optionally Google. [DEFAULT]
+- A user profile holds: display name, avatar, preferred language (Burmese, English, Vietnamese), push token(s).
+- A user may belong to multiple spaces and switch between them.
+- An invite opened by a logged-out user routes through login/sign-up, then continues the join (deferred deep link).
+- Deleting a user account: the user becomes a "former member" in all spaces, history remains, personal data (email, avatar) is erased or anonymised. Blocked while the user has open dues or is owed an advance in any space. [DEFAULT]
+
+---
+
+## 5. Core Domain Rules
+
+### 5.1 Create a space
+1. Any logged-in user can create a space.
+2. Required: name. Optional: currency (default **MMK**), cycle length (default **7** days), timezone (default device timezone), collection day (default Sunday), optional default top-up suggestion.
+3. Creator becomes Space Owner, the first Collector, and the first active member.
+4. A user can own multiple spaces. [DEFAULT]
+5. Space size limit: 20 members. [DEFAULT]
+
+### 5.2 Expenses
+
+| Field | Rules |
+|---|---|
+| amount | Positive integer, whole kyat (no decimals stored). |
+| payer | The member who handled the money. Defaults to the entry's creator, changeable. |
+| funding source | `FUND` (paid from collected money by a collector, default) or `PERSONAL` (the payer used their own money, which becomes an Advance). |
+| allocation | `SHARED` (default, split by person-days, see 7.2) or `SPECIFIC` (only chosen participants pay, for special items such as a birthday cake for two). |
+| participants | Required only for `SPECIFIC`. Split equally unless custom amounts are given. |
+| date | Defaults to today. Backdating allowed within the open cycle. |
+| category | Optional (groceries, gas, rice, eating out, other). |
+| note / photo | Optional receipt photo. |
+
+Rules:
+- R-EXP-1: `SPECIFIC` needs at least one participant. Custom amounts must sum exactly to the expense amount.
+- R-EXP-2: A `FUND` expense must have a collector as payer. Any Editor may record it on the collector's behalf, and the collector is notified and can dispute it.
+- R-EXP-3: Members who are absent or have left cannot be charged for `SHARED` costs on those days (7.1). `SPECIFIC` participants must be members present or active on the expense date.
+- R-EXP-4: Every create, edit, and delete is written to the audit log (see 11).
+- R-EXP-5: The Fund and Advances are **always recomputed from the full ledger in time order**. They are never patched by hand. Editing or deleting an expense is allowed only while its cycle is open (6.3).
+
+### 5.3 Editing others' data [DECIDED direction, details DEFAULT]
+- Editors may modify any expense or attendance record in the **open cycle**.
+- Every edit by someone other than the original author stores before/after values with the editor's identity and notifies the original author and any member whose share changed.
+
+---
+
+## 6. Billing Cycle
+
+### 6.1 Definition
+- A space has one **open cycle**. Default length 7 days (configurable 1 to 31). The last day of the cycle is the **collection day** (default Sunday).
+- Status: `OPEN` > `CLOSED` > `SETTLED`.
+- On the collection day the app prompts Owner, Editors, and Collectors to close the cycle. It never closes silently, and auto-closes after 3 days of grace with reminders. [DEFAULT]
+- Closing starts the next cycle immediately.
+
+### 6.2 Closing
+1. Freezes the cycle's expenses and attendance.
+2. Computes every member's share, balance, and **overage**, plus the Fund, outstanding Advances, the cost status (red or green), and cost per person-day (7.5).
+3. Stores an immutable **snapshot** (the "weekly bill").
+4. Notifies each member with their personal breakdown and amount to top up.
+
+### 6.3 Locking and reopening
+Closed data is read-only. Corrections require the Owner to **reopen** the cycle while it is not `SETTLED`. Reopening voids the snapshot and dues, notifies everyone, and requires a new close.
+
+### 6.4 Late entries
+An expense or attendance change dated in a closed cycle is rejected with a prompt to date it today or ask the Owner to reopen.
+
+### 6.5 Carry-over
+Nothing needs a special carry-over rule. Credits, unpaid amounts, Advances and the Fund all live in the running balances (7.3) and flow into the next request automatically.
+
+---
+
+## 7. Cost Calculation
+
+**Principles [DECIDED]**
+1. The **top-up amount is custom each time**. Costs are **cut automatically** from the money collected. There is no fixed budget and no refill.
+2. **Actual cost is split by person-days.** Someone absent for a day is not charged for that day.
+3. **Leftover money is never refunded.** It stays in the Fund as the member's credit and reduces what they are asked to pay next.
+4. **The app tracks, it does not hold money.**
+
+### 7.1 Attendance (person-days)
+- Each member has a status per day: `PRESENT` (default) or `ABSENT`. Days are evaluated in the space timezone.
+- A member is present from their join date through their leave date (inclusive).
+- Marking someone `ABSENT` removes them from tracking for that day: they are not charged for it.
+- Members set their own attendance. Editors and the Owner can set it for others (audited and notified).
+- Editable while the cycle is open.
+- `PD(m)` = number of days member `m` was `PRESENT` in the cycle. `PD_total` = sum over members.
+
+### 7.2 Allocating the actual cost
+Costs of type `SHARED` for the cycle are pooled:
+
+```
+X_shared = sum of all SHARED expenses in the cycle
+share_shared(m) = X_shared x PD(m) / PD_total
+share(m) = share_shared(m) + that member's part of any SPECIFIC expenses
+```
+
+Why person-days over the cycle total, not by purchase date: groceries are bought in bulk (rice on Monday is eaten all week), so charging by the day the receipt was dated would be wrong.
+
+All amounts are integers. After computing exact fractions, round down each share, then give the remaining units one by one to the members with the largest fractional remainders (ties broken by join date, then member id). Shares therefore **sum exactly to the cost**. If `PD_total = 0` (nobody present any day), split equally among active members.
+
+**Example (your case):** actual cost 100,000, 4 members, D absent on the last day.
+- Person-days: A 7, B 7, C 7, D 6, total 27. Cost per person-day is 3,703.7.
+- Shares: A 25,926, B 25,926, C 25,926, D 22,222. Sum 100,000. D pays only for the 6 days.
+
+### 7.3 Member balance
+```
+paid_in(m)  = sum of top-ups recorded for m, minus any payouts made to m
+share(m)    = shares charged to m since they joined
+balance(m)  = paid_in(m) - share(m)
+```
+Positive means a credit (kept in the Fund, not refunded). Negative means they owe.
+
+**Server assertion (invariant):** `sum of balance(all members) = F - AO`, where `F` is the Fund and `AO` the total outstanding Advances.
+
+### 7.4 Fund, spending and Advances
+
+State: `F` (Fund, always `>= 0`) and the list of Advances (each has a lender and an outstanding amount; `AO` is the total).
+
+- **R-FUND-1** An expense with source `FUND` and amount `A`:
+  ```
+  from_fund = min(A, F)
+  shortfall = A - from_fund
+  F = F - from_fund
+  if shortfall > 0: create Advance(lender = payer, amount = shortfall)
+  ```
+  This is your "sometimes I spend more than we collected and cover it from my own money".
+- **R-FUND-2** An expense with source `PERSONAL` creates an Advance of the full amount for its payer. `F` is unchanged.
+- **R-FUND-3** A top-up of amount `x` first repays outstanding Advances (oldest first), and the remainder goes into `F`. The member's `paid_in` increases by the full `x` either way.
+- **R-FUND-4** The Fund never goes negative and Advances never go negative. The server rejects any change that would break this.
+
+### 7.5 Cost status (red / green) and the top-up request [DECIDED]
+
+**No fixed budget and no refill.** A collector asks for a **custom** top-up amount each time. Costs are **cut automatically** from the money that was collected. Nothing forces the Fund back to a set level.
+
+**Cost status.** Shown on the home screen for the space and again on each member's own card.
+
+```
+available = Fund at the start of the cycle + top-ups recorded in the cycle
+spent     = total cost of the cycle (shared + specific)
+over      = outstanding Advances (cost beyond the available money)
+```
+
+| State | Condition | UI |
+|---|---|---|
+| **Over** | `over > 0` | **Red.** Shows total cost and the amount over, for example "Spent 120,000 of 100,000, over by 20,000". |
+| **Within** | `over = 0` | **Green.** Shows total cost and what is left, for example "Spent 80,000 of 100,000, 20,000 left". |
+
+- Exactly equal counts as green with 0 left.
+- After the collector records top-ups that cover the overage, Advances are repaid first (R-FUND-3), `over` drops to 0, and the status turns **green** automatically.
+- A member's own card uses the same rule with their numbers: `share` against `paid in`. Red shows "your cost 31,111 of your 25,000, over by 6,111", green shows what is left of their money.
+- Colour is never the only signal. Always show the words ("Over by", "Left") and an icon, for accessibility.
+
+**Top-up request.** The collector sends a request when the status is red, or any time they want to top up.
+
+```
+request(m) = overage(m) + extra(m)
+overage(m) = max(0, -balance(m))      what m owes for their actual cost (fair by person-days)
+extra(m)   = a custom amount chosen by the collector (optional)
+```
+
+- The app **pre-fills the overage only**, which is exactly what clears the red state. If nobody is over, nothing is pre-filled.
+- The collector can add a custom **extra** to top up for the coming days. It is split equally by default and editable per member (reason required when it differs). [DEFAULT]
+- Members with a credit (they paid in more than their cost) have `overage = 0`. Their credit stays in the Fund (no refund).
+- The collector, Owner, or Editors can **manually adjust** any member's request with a mandatory reason, audited and notified. This covers "someone was included on some days, others can modify".
+- The collector previews the request before sending. All amounts are exact whole kyat.
+
+The member sees this breakdown:
+
+```
+Your cost this cycle   (days present x cost per person-day)
+- Paid in so far
+= Over by              (0 if you have a credit)
++ Extra top-up chosen by the collector
+= Please pay
+```
+
+### 7.6 Collecting (tracking only) [DECIDED]
+
+1. The request notification goes to each member with their amount. No payment happens in the app.
+2. The collector collects cash **personally** and records it: member, amount, date. Partial payments are allowed.
+3. The member is notified that it was recorded and can **dispute** it within 48 hours. The member does not need to confirm. [DEFAULT]
+4. Optionally a member taps "I have paid" to inform the collector. It is a notice only and does not change any balance.
+5. A collector's **own amount** is recorded like anyone's (money they set aside from their own pocket). If the Fund owes that collector an Advance, the two **net against each other**, so the app shows the net amount.
+6. Applying money follows R-FUND-3: Advances are repaid first, the rest enters the Fund.
+7. A request is `SETTLED` when every requested amount is received or waived by the Owner with a reason. Reminders go out to anyone still owing.
+
+### 7.7 Worked example 1: over the available money (red, then green)
+
+4 members: A (Owner, collector), B, C, D. Each topped up 25,000, so the money collected is 100,000. Actual cost is **120,000**. D was absent on the last day.
+
+Shares by person-days (7.2): total 27 person-days, A 7, B 7, C 7, D 6. A, B, C are charged 31,111 each and D is charged 26,667 (sum exactly 120,000).
+
+| Step | Fund `F` | Advance | Status |
+|---|---:|---:|---|
+| Spend 120,000: 100,000 from the Fund, 20,000 from A's own pocket | 0 | A: 20,000 | **Red**: "Spent 120,000 of 100,000, over by 20,000" |
+
+| Member | Share | Paid in | Balance | Overage (pre-filled request) |
+|---|---:|---:|---:|---:|
+| A | 31,111 | 25,000 | -6,111 | 6,111 |
+| B | 31,111 | 25,000 | -6,111 | 6,111 |
+| C | 31,111 | 25,000 | -6,111 | 6,111 |
+| D | 26,667 | 25,000 | -1,667 | 1,667 |
+
+The overages add up to exactly 20,000. B, C and D hand A cash totalling 13,889. A records their own 6,111 and nets it against the 20,000 Advance, so A receives a net 13,889.
+- Ledger: top-ups 20,000 repay the Advance, so `over = 0` and the status turns **green**: "Spent 120,000 of 120,000, 0 left".
+- A's wallet: -20,000 earlier, +13,889 now, total -6,111 = A's overage. Fair.
+
+If the collector also asks for a custom extra of 10,000 each, each member pays their overage plus 10,000. After the Advance is repaid, the extra 40,000 stays in the Fund for the coming days.
+
+### 7.8 Worked example 2: within the available money (green)
+
+Same 4 members, each topped up 25,000 (100,000 collected), but the actual cost is only **80,000**, everyone present.
+- Each share is 20,000, each balance is +5,000 (credit).
+- Status is **green**: "Spent 80,000 of 100,000, 20,000 left".
+- No overage, so nothing is pre-filled. Nobody is refunded. The 20,000 stays in the Fund as everyone's credit and is used by later costs. The collector may still send a custom top-up request when the Fund runs low.
+
+### 7.9 Exact amounts, no rounding [DECIDED]
+
+Money has to be exact in the ledger but practical in cash.
+
+- **Ledger:** all amounts are whole kyat, and shares always add up to the exact total (7.2). Example: 100,000 split among 3 people is 33,333.33 each, so the ledger uses 33,334 / 33,333 / 33,333 (total exactly 100,000).
+- **Cash:** the app asks for the **exact** amount (33,334 / 33,333 / 33,333). There is no rounding up to 100 or 1,000, and no extra credit created by rounding.
+- **Why it still works:** whole-kyat amounts are the smallest unit of MMK, and the largest-remainder rule makes the shares add up to the exact total, so the Fund and balances always reconcile to the kyat.
+- **Trade-off:** odd amounts are less convenient with banknotes. A collector can still accept a rounded cash amount in person, and whatever is actually received is recorded exactly. The difference simply shows up as that member's credit or amount owed in the next round.
+
+### 7.10 Joining and leaving [DECIDED: no deposit, no refund]
+
+- **Joining:** no deposit. They are present from their join date and are charged only for days since joining. Their first request is simply their overage, same as everyone.
+- **Leaving or removal** (see 9.3): shares are charged through the leave date (inclusive).
+  - If `balance < 0`, they owe that amount, and it is recorded as an open due.
+  - If `balance > 0`, the credit **stays in the Fund** (no automatic refund). If the household agrees to give it back, a collector records an offline **payout** entry.
+  - Any Advance owed to them is still repaid in later rounds.
+  - `n` for later rounds excludes them.
+
+### 7.11 Collectors, holdings and handover [DECIDED, details DEFAULT]
+
+- The ledger has **one Fund**. Each recorded top-up and each `FUND` expense is tagged with the **collector** who handled it.
+- The app shows a **holdings report**: for each collector, cash they recorded receiving minus cash they spent minus cash they handed over, plus what they received by handover. It helps members see who is holding what.
+- A **handover** (collector to collector, amount, date) is a recorded entry that moves holding between collectors. It does not change the Fund.
+- A collector's holding can show negative if they spent more than they collected (they are carrying others' cost, which is also what an Advance records). This is informational only.
+
+### 7.12 Top-up requests (mid-week) [DEFAULT]
+
+- A collector can send a **top-up request** to all or selected members at any time, with an amount and a message. This is a notification only.
+- Optional **low-fund alert** to collectors when `F` drops below a percentage of `B` (default 20%).
+
+### 7.13 Cash control (light)
+
+- Everyone sees the Fund, all Advances, and every recorded movement.
+- A collector can enter a **cash count** at close. A difference from the ledger Fund is shown to all members as a discrepancy and needs a note. Optional. [DEFAULT]
+- Optional **advance cap** (Owner setting): if a shortfall would exceed the cap, the expense is flagged "needs top-up first". [DEFAULT]
+
+---
+
+## 8. Invitations and Joining
+
+1. Owner or Editor generates an **invite link** and a **QR code** [DEFAULT].
+2. Invites expire after 24 hours by default (configurable up to 7 days), optional max-uses, revocable. [DEFAULT]
+3. A logged-in user sees the space name and member count with a Join button. A logged-out user logs in first.
+4. A new member joins with the **Editor** role [DECIDED].
+5. Optional Owner setting "approve new members" (off by default). [DEFAULT]
+6. Joining notifies all members.
+7. A previously removed user may rejoin with a fresh invite. The old membership stays in history, nothing is merged or lost.
+8. Invite tokens are random, unguessable, contain no personal data, and are rate-limited.
+9. A new member cannot be added to expenses or attendance dated before their join date.
+
+---
+
+## 9. Leaving and Removing Members
+
+### 9.1 Voluntary leave
+- Any member may leave. The leave date is recorded. The Owner must transfer ownership first (10.3).
+- The member becomes a **former member** with balances intact (7.10).
+
+### 9.2 Removal by vote [DECIDED]
+Any member can start a removal request against any other member, including the Owner (see 9.4).
+
+**Approval rule**
+- The requester counts as the first approval.
+- One additional approval from a different member, **excluding the target**, completes the vote.
+- Small spaces: if only 2 non-target members exist, both must approve. If only 1 non-target member exists, that member's approval suffices.
+- The target cannot vote on their own removal. They are notified and may comment.
+- A request expires after **48 hours** [DEFAULT]. Any non-target member can reject, and the request is cancelled if approval becomes impossible.
+- Only one active removal request per target at a time.
+
+**On approval**
+- Target becomes a former member with `left_at = approval time`, reason `REMOVED`.
+- Target loses access to space data immediately but keeps a read-only view of their own final balance until it is cleared. [DEFAULT]
+- All members are notified.
+
+### 9.3 Former member accounting [DECIDED]
+- A former member is charged shares through the **leave date, inclusive**, and nothing after.
+- Their balance at the leave date is frozen and handled by 7.10 (owes, or credit stays).
+- They stay listed in history, labelled "former".
+- Open dues remain valid. A collector can record a payment from them later.
+
+### 9.4 Owner or collector leaving or removed
+- Owner voluntary leave: must transfer ownership first.
+- Owner removed by vote: ownership auto-transfers to the longest-tenured active Editor. [DEFAULT]
+- If the departing member is the only collector, a handover to another collector is required first. If it cannot happen (removed), the new Owner becomes collector and the ledger flags the departed collector's last holding as "unconfirmed".
+- If no active member remains, the space becomes dormant (10.4).
+
+---
+
+## 10. Space Lifecycle
+
+### 10.1 States
+`ACTIVE` > `ARCHIVED` (read-only) > `PENDING_DELETION` (30-day grace) > `DELETED` (purged).
+
+### 10.2 Deletion rule [DECIDED]
+Only the **Space Owner** may delete, and only when **both** hold:
+1. **Nothing unsettled:** no open dues, no outstanding Advances, and every member's remaining credit has been **paid out or explicitly closed out** by the Owner (recorded, all members notified), so the Fund is 0.
+2. **No member activity in the last 15 days.** Activity means any create/edit/delete of an expense, attendance, top-up record, vote, or payout. Merely opening the app does not count.
+
+If either fails, deletion is blocked with the exact reason.
+
+On deletion: `PENDING_DELETION` for 30 days (restorable by the Owner), all members notified. After 30 days, data is purged, with an export (CSV/PDF) offered first. [DEFAULT]
+
+**Suggested addition [DEFAULT]:** the Owner can **archive** at any time (read-only, hidden from the active list) without meeting these conditions.
+
+### 10.3 Ownership transfer
+The Owner picks an active member who must accept. Roles swap (previous Owner becomes Editor). Collector assignments are independent and unchanged. Audited and notified to all.
+
+### 10.4 Dormant spaces
+If every member has left, the space auto-archives and is purged after 90 days. [DEFAULT]
+
+---
+
+## 11. Audit Trail and History
+
+Every mutating action stores actor, timestamp, entity, action, and before/after values. Visible to all members in an activity feed.
+
+Audited: expenses, attendance, top-ups received, advances and repayments, payouts, handovers, manual due adjustments, role and collector changes, invites, joins/leaves, removal requests and votes, cycle close/reopen, ownership transfer, archive/delete/restore.
+
+Rules: append-only (nobody can edit or delete entries, including the Owner). Deleting an expense is a soft delete shown as "deleted by X".
+
+---
+
+## 12. Notifications
+
+Push plus an in-app inbox. Users can mute per space, but **security-relevant events (removal request, ownership/collector change, deletion) cannot be muted**.
+
+| Event | Recipients | Notes |
+|---|---|---|
+| Expense added | All other active members | Batched: several within 5 minutes from one author become one summary [DEFAULT] |
+| Expense or attendance edited by someone else | Original author + affected members | Immediate |
+| Member joined / left | All members | |
+| Role changed | The member + Owner | |
+| Removal requested | All non-target members, target gets a separate notice | Immediate, unmutable |
+| Removal approved / rejected / expired | All members | |
+| Cycle ending soon / ended | Owner, Editors, Collectors | Daily reminder until closed |
+| **Cost status turned red** | All members | Total cost, amount over, and who covered it |
+| **Top-up request** | Selected members | Sent by a collector, amount and message (7.12) |
+| **Top-up recorded** | The paying member | Can dispute within 48 hours |
+| Payment still outstanding | Member, then Owner | Default daily for 3 days |
+| Advance created (Fund ran short) | All members | Amount and who covered it. Same event as the red status |
+| Low fund alert | Collectors | Optional (7.12) |
+| Manual change to someone's due | That member | Immediate, with reason |
+| Payout / handover recorded | Affected members and collectors | |
+| Cash discrepancy found | All members | Unmutable |
+| Ownership or collector changed | All members | Unmutable |
+| Space archived / deletion scheduled / restored | All members | Unmutable |
+
+The actor never receives a notification for their own action.
+
+---
+
+## 13. Data Integrity and Concurrency
+
+- **Offline entry** [DEFAULT]: clients may queue entries offline. Each carries a client-generated UUID for idempotency, so retries never duplicate.
+- **Concurrent edits:** optimistic concurrency with a version number per record. A stale edit is rejected with the latest data.
+- **Time:** store UTC, evaluate days in the **space timezone**.
+- **Money:** integers in whole kyat, currency fixed per space. Never floating point.
+- **Server authority:** shares, balances, dues and the Fund are computed on the server from the ledger and snapshotted at close. Clients may preview. Server assertions: `F >= 0`, `AO >= 0`, and `sum of balances = F - AO`.
+
+---
+
+## 14. Security and Privacy
+
+- TLS everywhere. Sensitive data encrypted at rest. No secrets in client builds.
+- Every request is authorised against role, collector status and membership state (a former member must not retain access).
+- Invite tokens are high entropy, expiring, revocable and rate-limited.
+- Receipt photos stored privately, served by short-lived signed URLs to space members only.
+- Names, attendance and money records are personal data: define retention and a privacy notice before public launch.
+- Removal and deletion are abuse-prone. The 2-person vote, 48-hour expiry, audit trail and target notification are the safeguards.
+- **Cash custody is a single point of trust.** One or a few people hold the household's money. Mitigations: a visible ledger, recorded receipts for every top-up with a dispute window, a holdings report, optional cash counts and an advance cap. The app does not hold money and must not present balances as bank-grade guarantees.
+
+---
+
+## 15. Review List: Defaults I Added
+
+1. Cycle length configurable, default 7 days, 3-day auto-close grace (6.1).
+2. Editors can edit others' expenses and attendance, with audit and notification (5.3).
+3. Cycle lock after close, Owner-only reopen (6.3).
+4. Invites expire in 24 hours, Owner and Editors can create them (8).
+5. Optional "approve new members" setting (8).
+6. Viewers can start and vote on removals (3.3).
+7. Owner removal auto-transfers ownership to the longest-tenured Editor (9.4).
+8. Removed member keeps read-only access to their own final balance (9.2).
+9. 30-day soft delete, plus "archive anytime" (10.2).
+10. Account deletion blocked while dues or advances are open (4).
+11. Notification batching of rapid expense entries (12).
+12. Max 20 members, MMK default, whole-kyat integers (5.1, 13).
+13. `SPECIFIC` allocation for special items (5.2).
+14. If nobody is present on any day, split equally (7.2).
+15. No fixed budget: costs are cut automatically from collected money, and the collector chooses a custom top-up amount each time (7.5).
+16. Exact whole-kyat amounts, no rounding up (7.9).
+17. Collector records top-ups, member can dispute for 48 hours, no confirmation required (7.6).
+18. "I have paid" tap is a notice only (7.6).
+19. Collector's own due nets against their Advance (7.6).
+20. Holdings report and handover entries for multiple collectors (7.11).
+21. Mid-week top-up requests and low-fund alert at 20% of `B` (7.12).
+22. Optional cash count, advance cap (7.13).
+23. A leaving member's credit stays in the Fund, optional offline payout (7.10).
+24. Space deletion needs a recorded payout or close-out of remaining credits (10.2).
+
+## 16. Open Questions
+
+1. (Resolved) No refill: costs are cut from the money collected, red or green status shows the result (7.5).
+2. (Resolved) Rounding: exact amounts, no rounding up (7.9).
+3. Should the app show an **amber** warning before the money runs out (for example at 90% spent)? Not requested yet.
+4. Should per-meal tracking (breakfast, lunch, dinner) exist later? v1 uses whole days.
+5. Share the weekly bill as an image or PDF to Viber, Telegram or Zalo?
+6. Show payout hints (KBZPay, Wave, MoMo) next to each collector?
+
+---
+
+## 17. Acceptance Scenarios (for QA on all platforms)
+
+1. **Invite and join:** A creates a space, shares a QR. B scans while logged out, signs up, lands as Editor. All members get a join notice.
+2. **Person-day split:** 4 members, 7 days, D absent on the last day, shared cost 100,000. Shares are 25,926 / 25,926 / 25,926 / 22,222, summing to exactly 100,000.
+3. **Exact amounts:** 100,000 among 3 members gives 33,334 / 33,333 / 33,333 in the ledger, and that exact amount is what is asked. Dues contain no rounding.
+4. **Fund shortfall:** `F = 80,000`, a FUND expense of 100,000. `F` becomes 0 and an Advance of 20,000 is created for the payer. `F` is never negative.
+5. **Red status:** 100,000 collected, cost 120,000. The app shows red "over by 20,000". Pre-filled overages are 6,111 / 6,111 / 6,111 / 1,667 (worked example 1).
+6. **Green status:** 100,000 collected, cost 80,000. The app shows green "20,000 left", no overage is pre-filled, nobody is refunded (worked example 2).
+7. **Invariant:** after every operation, `sum of balances = F - AO`, `F >= 0`, `AO >= 0`.
+8. **Collector self-netting:** the collector's own due is recorded and nets against their Advance, and the app shows the net.
+9. **Top-up with open Advance:** a mid-week top-up repays the Advance first, then enters `F`. The member's `paid_in` grows by the full amount.
+10. **Dispute window:** the member gets a "top-up recorded" notice and can dispute within 48 hours. No confirmation is required.
+11. **Not-collector denied:** an Editor who is not a collector calls the record-top-up API and gets forbidden.
+12. **Collector management:** the Owner adds a second collector, transfers cash by recorded handover, then removes themself as collector. Removal is blocked if the holding is not zero and unhanded.
+13. **Edit by another member:** C edits A's expense. A is notified and the audit log shows before/after. `F` and Advances recompute from the full ledger.
+14. **Closed cycle edit:** adding an expense or attendance dated in a closed cycle is rejected.
+15. **New member:** joins mid-week, no deposit. They are charged only for days since joining, and their request is their overage like everyone else.
+16. **Leave mid-week:** shares are charged through the leave date inclusive. A positive balance stays in the Fund as credit. A negative balance becomes an open due. `n` drops for later rounds.
+17. **Removal vote, 4 members:** A requests removal of D (A counts as approval 1), B approves, D is removed immediately. D is excluded from later person-days but is still charged through the leave date. The target cannot vote.
+18. **Removal expiry:** no second approval within 48 hours, the request expires and everyone is told.
+19. **Top-up request:** a collector sends a request to 3 members with an amount. Only they are notified, and no balance changes.
+20. **Delete blocked:** Owner tries to delete with open dues, an Advance, a non-zero Fund, or activity in the last 15 days. It is blocked with the exact reason. After close-out and 15 quiet days, deletion enters the 30-day grace period.
+21. **Delete by non-owner:** an Editor calls the delete API directly and gets forbidden.
+22. **Offline duplicate:** the same queued entry retried twice creates one record.
+23. **Former member access:** a removed member cannot read new data via the API.
+
+---
+
+## Change log
+
+- **0.5:** Email OTP (2-minute expiry) verifies the email at sign up and password reset. Login stays email + password.
+- **0.4:** Removed the fixed weekly budget and refill. The collector chooses a custom top-up amount each time, costs are cut automatically from it, the UI shows red with the over amount or green with the amount left, and the pre-filled request is each member's own overage.
+- **0.3:** Budget was an estimate and actual cost was split by person-days. Leftovers stay in the Fund (no refunds, no deposits). Tracking-only model, multiple collectors, exact whole-kyat amounts.
+- **0.2:** Added Fund, Advances and weekly collection.
+- **0.1:** Initial spec.
