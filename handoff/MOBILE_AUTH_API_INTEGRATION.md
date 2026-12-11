@@ -10,6 +10,7 @@ Read order: sections 1 and 2 to get a call working, 3 for the endpoints, 4 for e
 |---|---|
 | Base URL, iOS simulator | `https://localhost:8443` |
 | Base URL, Android emulator | `https://10.0.2.2:8443` |
+| Base URL, physical iPhone (Debug only) | `https://<MacLocalHostName>.local:8443`, only while the server runs `make up-lan` (see 6.3) |
 | Base path | `/v1/auth` |
 | Health | `GET /healthz`, `GET /readyz` (same envelope, `data.status`), for tooling only, the app does not call them |
 | OTP emails in dev | Mailpit web UI at `http://localhost:8025` on the Mac (or real inbox when the server uses Resend) |
@@ -171,7 +172,7 @@ The code email is a styled HTML mail with a plain text fallback, sent from `nore
 
 1. Trust the dev CA in the simulator (once per simulator): `xcrun simctl keychain booted add-root-cert <ZayWalServer>/.local/tls/ca.pem`. No App Transport Security exception is needed (the server is HTTPS and the host name `localhost` is in the certificate).
 2. Use `URLSession` with the default trust evaluation. Do not implement a `urlSession(_:didReceive:)` challenge handler that accepts any certificate.
-3. A physical device needs the CA installed as a profile and the Mac's LAN name in the certificate (`TLS_EXTRA_SANS=mac.local make tls-dev`). Simulator first.
+3. A physical iPhone on the same Wi-Fi needs the dev CA installed as a profile and the Mac's `.local` name in the server certificate. On the Mac: `TLS_EXTRA_SANS=<MacLocalHostName>.local make tls-dev-lan` (reissues only the server certificate, the CA stays the same, so the simulator keeps working), then `make up-lan` (opt-in, makes the dev API visible to the whole Wi-Fi; plain `make up` stays localhost only). On the phone: AirDrop `ca.pem`, install it under Settings > General > VPN & Device Management, switch on full trust under Settings > General > About > Certificate Trust Settings, and check `https://<MacLocalHostName>.local:8443/readyz` in Safari. Use the `.local` name, not the Wi-Fi IP, which changes. Full steps and the security note are in the server's `docs/run-guide.md` section 6. Simulator first.
 4. Keep tokens in Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
 5. Base URL from an xcconfig or build setting per configuration. Debug points to `https://localhost:8443`.
 
