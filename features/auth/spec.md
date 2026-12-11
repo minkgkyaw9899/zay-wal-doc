@@ -13,7 +13,7 @@ Account rules: BUSINESS_LOGIC 4. Security rules: BUSINESS_LOGIC 14.
 None of the money rules or invariants. R-ROLE rules are not involved (no space yet).
 
 ## API and data changes
-Base path `/v1/auth`. JSON. Errors use `{ "code": string, "retryAfter"?: int, "attemptsLeft"?: int }`.
+Base path `/v1/auth`. JSON. Success and error envelopes, status mapping and headers are defined in `api/CONVENTIONS.md`. `retryAfter` and `attemptsLeft` are in `error.details`. Operations shown as 204 below answer `200` with `data: {}` instead.
 
 | Endpoint | Body | Success |
 |---|---|---|
