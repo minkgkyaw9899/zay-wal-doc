@@ -358,9 +358,9 @@ Money has to be exact in the ledger but practical in cash.
 
 ## 8. Invitations and Joining
 
-1. Owner or Editor generates an **invite link** and a **QR code** [DEFAULT].
+1. Owner or Editor generates an **invite link** and a **QR code** [DEFAULT]. Until a domain exists the link is `zaywal://join/<token>` and the QR holds the same text. Details: `features/spaces/spec.md`.
 2. Invites expire after 24 hours by default (configurable up to 7 days), optional max-uses, revocable. [DEFAULT]
-3. A logged-in user sees the space name and member count with a Join button. A logged-out user logs in first.
+3. A logged-in user sees the space name and member count with a Join button, and **nobody joins without tapping it**: opening a link or scanning a QR only shows this preview. A logged-out user logs in first. [DECIDED]
 4. A new member joins with the **Editor** role [DECIDED].
 5. Optional Owner setting "approve new members" (off by default). [DEFAULT]
 6. Joining notifies all members.
@@ -559,6 +559,7 @@ The actor never receives a notification for their own action.
 
 ## Change log
 
+- **0.6:** Invite link form `zaywal://join/<token>` and preview-before-join rule in section 8.
 - **0.5:** Email OTP (2-minute expiry) verifies the email at sign up and password reset. Login stays email + password.
 - **0.4:** Removed the fixed weekly budget and refill. The collector chooses a custom top-up amount each time, costs are cut automatically from it, the UI shows red with the over amount or green with the amount left, and the pre-filled request is each member's own overage.
 - **0.3:** Budget was an estimate and actual cost was split by person-days. Leftovers stay in the Fund (no refunds, no deposits). Tracking-only model, multiple collectors, exact whole-kyat amounts.

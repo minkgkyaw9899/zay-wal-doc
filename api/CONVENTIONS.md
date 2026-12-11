@@ -1,6 +1,6 @@
 # API conventions (shared by server, iOS, Android)
 
-Version 0.2, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs define paths, bodies and error codes. This file defines the envelope around them.
+Version 0.3, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs define paths, bodies and error codes. This file defines the envelope around them.
 
 ## Request
 - JSON body, `Content-Type: application/json`, UTF-8. HTTPS only.
@@ -63,6 +63,12 @@ Every response uses the envelope, including `404`, `405`, `413`, `415` and panic
 
 Every unexpected error returns `500 internal_error` with a generic message and a `requestId`. The detail goes to the server log only.
 
+## Authenticated requests and reads
+- Protected routes need `Authorization: Bearer <accessToken>`. Missing or malformed: `401 token_invalid`.
+- Access token expired: `401 token_expired`. The client refreshes once (single flight, see `handoff/MOBILE_AUTH_API_INTEGRATION.md` 5.4) and retries the call once. If the refresh fails with `token_invalid` or `token_expired`, the client signs out. Note the same code `token_expired` means "refresh token past its life" on `/v1/auth/token/refresh`.
+- Reads use `GET` with no body. Identifiers in the path are UUIDs. A resource the caller may not know exists answers `404 not_found`, the same as a missing one.
+- Writes stay `POST` with a JSON body.
+
 ## Security headers and behaviour
 - Responses use `Cache-Control: no-store` on all auth endpoints.
 - Identical response body and similar timing for known and unknown emails where the spec says "no enumeration".
@@ -70,5 +76,6 @@ Every unexpected error returns `500 internal_error` with a generic message and a
 - Logs never contain emails, passwords, codes, names or tokens. Log the `requestId`, route, status and duration.
 
 ## Change log
+- 0.3: authenticated requests, `GET` for reads, access token `token_expired` versus `token_invalid`. Needed by `features/spaces/spec.md`.
 - 0.1: first version. Replaces the bare `{ "code": ... }` error shape in `features/auth/spec.md`.
 - 0.2: added `method_not_allowed` (405), `payload_too_large` (413), `unsupported_media_type` (415), the `token_expired` 401 versus 410 rule, `vi` in `Accept-Language`, duplicate JSON keys rejected. Matches the server as built, see `handoff/MOBILE_AUTH_API_INTEGRATION.md`.

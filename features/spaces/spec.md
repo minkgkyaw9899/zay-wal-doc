@@ -1,0 +1,74 @@
+# Spec: Spaces (from intent.md 2026-12-11)
+
+## Behaviour
+Rules: BUSINESS_LOGIC 3 (roles), 5.1 (create), 8 (invitations), 14 (security).
+
+- **Home:** lists my Spaces (name, my role, member count). Empty state offers Create and Join.
+- **Create:** name (1 to 60 characters after trimming, at least one letter, number or mark, no control or invisible characters), currency (`MMK` default, `VND`, `USD`), optional IANA `timezone` (default: client sends the device timezone). Cycle length 7 days and collection day Sunday are server defaults in this phase. The creator becomes Owner, first Collector and first active member.
+- **Invite (Owner or Editor):** creates a token. Default life 24 hours, up to 7 days. Optional `maxUses`. Creating a new invite does not cancel older ones. An Owner can revoke an invite.
+- **Join:** the client first calls `preview` (no side effect) and shows the Space name and member count. The user taps Join, the client calls `accept`. A user who is already an active member gets `alreadyMember: true` and nothing changes. A user who was removed earlier joins again with a fresh membership (8.7).
+- **Link and QR:** `zaywal://join/<token>`. The QR holds the same text. The token is 43 characters of base64url (32 random bytes). It is stored hashed on the server and shown once at creation.
+- **Logged-out user:** the client keeps the pending token in memory only, shows login or sign-up, then continues with `preview` (8.3, BUSINESS_LOGIC 4).
+
+## Rules touched
+R-ROLE-1 to R-ROLE-3. 5.1.1 to 5.1.5. 8.1 to 8.4, 8.7, 8.8. No money rules or invariants.
+
+## API and data changes
+All endpoints need `Authorization: Bearer <accessToken>` and use the envelope in `api/CONVENTIONS.md`. Reads use `GET` with no body.
+
+| Endpoint | Who | Request | Success |
+|---|---|---|---|
+| `GET /v1/spaces` | signed in | none | `200 { items: [Space] }` (my active memberships) |
+| `POST /v1/spaces` | signed in | `{ name, currency, timezone? }` | `201 { space }` |
+| `GET /v1/spaces/{spaceId}` | member | none | `200 { space }` |
+| `POST /v1/spaces/{spaceId}/invites` | Owner, Editor | `{ expiresIn?, maxUses? }` | `201 { invite }` |
+| `POST /v1/spaces/{spaceId}/invites/{inviteId}/revoke` | Owner | `{}` | `200 {}` |
+| `POST /v1/invites/preview` | signed in | `{ token }` | `200 { space: { name, memberCount }, expiresAt, alreadyMember }` |
+| `POST /v1/invites/accept` | signed in | `{ token }` | `200 { space, alreadyMember }` |
+
+```json
+Space  = { "id": "uuid", "name": "Our House", "currency": "MMK", "role": "owner|editor|viewer", "memberCount": 3, "createdAt": "RFC 3339" }
+Invite = { "id": "uuid", "token": "43 chars base64url", "link": "zaywal://join/<token>", "expiresAt": "RFC 3339", "maxUses": null }
+```
+
+`expiresIn` is whole seconds, 60 to 604800 (default 86400). `maxUses` is 1 to 20 or null.
+
+Error codes (in addition to those in CONVENTIONS):
+
+| Code | Status | When |
+|---|---|---|
+| `validation_failed` | 400 | bad name, currency, timezone, `expiresIn`, `maxUses`, or a token that is not 43 base64url characters |
+| `forbidden` | 403 | not Owner or Editor on invite create, not Owner on revoke |
+| `not_found` | 404 | Space does not exist or the caller is not a member (same reply, so existence is not revealed) |
+| `invite_invalid` | 404 | token unknown or revoked (same reply for both) |
+| `invite_expired` | 410 | token expired or `maxUses` reached |
+| `space_full` | 409 | Space already has 20 active members |
+| `space_limit_reached` | 409 | caller reached the per-user Space limit [DEFAULT 50] |
+| `rate_limited` | 429 | too many requests, `details.retryAfter` |
+| `token_expired` | 401 | **access token** expired: refresh once and retry |
+| `token_invalid` | 401 | access token invalid or session revoked: sign out |
+
+Rate limits [DEFAULT, server config]: create Space 20 per hour per user. Invite create 30 per hour per user. `preview` and `accept` 20 per 10 minutes per user and 60 per 10 minutes per IP. Preview must not let anyone test tokens faster than that.
+
+## Acceptance scenarios (extend BUSINESS_LOGIC 17, numbers assigned on merge)
+S1. Create: a user creates "Our House" and becomes Owner. It appears on Home with role owner and memberCount 1.
+S2. Many Spaces: the same user creates a second Space and joins a third. Home lists all three.
+S3. Invite and join (17.1, without notifications): the Owner creates an invite. B scans the QR, sees "Our House, 1 member", taps Join, and lands as Editor. memberCount becomes 2.
+S4. Link while logged out: B opens the link, signs up, and the preview continues automatically.
+S5. Preview has no side effect: previewing does not change memberCount or `maxUses`.
+S6. Already a member: accept returns `alreadyMember: true`, no second membership, no `maxUses` consumed.
+S7. Expired or exhausted: `invite_expired`. Revoked or unknown token: `invite_invalid` with the same body for both.
+S8. Space full: the 21st member gets `space_full`.
+S9. Viewer cannot invite: `forbidden`. A non-member reading a Space gets `not_found`.
+S10. Removed member rejoins with a fresh invite and gets a fresh membership (8.7).
+S11. Rate limit: repeated `preview` or `accept` returns `429` with `details.retryAfter`.
+
+## Flagged concerns
+- **Security:** an invite token is a bearer secret. Hash at rest, short life, rate limits, one reply for unknown and revoked, never log tokens. A custom URL scheme can be claimed by another app, so a token alone must grant nothing: join needs a signed-in user and an explicit tap. Universal Links later remove the hijack risk.
+- **Personal data:** the preview shows only the Space name and member count, no names or emails.
+- **Server prerequisite:** the server does not yet validate access tokens on any route. That middleware ships first.
+- **Single point of failure and cost:** same Postgres and Valkey as auth. No new vendor.
+- **Conflict check:** BUSINESS_LOGIC 8 says "link and QR" without a form. The link scheme and "preview before join" are added there in the same PR.
+
+## Out of scope
+Expenses, attendance, cycles, member list and role changes, "approve new members" (8.5), join notifications (8.6, phase 12), leaving and removal, Space settings, Universal Links, invite revoke UI on clients.
