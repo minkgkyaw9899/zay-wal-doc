@@ -21,8 +21,9 @@ DO
 1. Add the live auth repository behind the existing repository interface. Keep the fake one for previews and tests. Choose live or fake by build configuration, not a runtime toggle a user can reach.
 2. Implement register (start, verify, complete), login, forgot password (forgot, verify, reset), refresh and logout exactly as the guide says. Map every error.code in the guide's error table to a localized message (my, en, vi). Treat token_invalid and token_expired on a refresh as "session expired".
 3. Handle 429 with error.details.retryAfter (show a countdown, do not retry automatically) and 503 unavailable (generic "try again later").
-4. Do not add libraries outside the approved list without asking me.
-5. Verify: ./gradlew :app:assembleDebug, with the real ending lines. Then run the app against the real server (make up in ../ZayWalServer) and walk register, login, logout, forgot password. The server sends real email only to its allowlisted test addresses, so ask me for the OTP, or ask me to switch the server to Mailpit. Say plainly what you did not run.
-6. Do not touch ../ZayWalServer or ../zaywal-docs. If the contract is wrong or missing something, stop and tell me instead of working around it.
-7. Do not commit unless I ask. Report what changed, what was verified, what was not.
+4. OTP screen: add a "Paste code" button that reads the clipboard only when the user taps it and fills the 6 digits (keep digits only, ignore spaces and dashes). The field also accepts a normal paste. Never read the clipboard automatically, never log the code, and mention the Android 13+ "pasted from clipboard" notice in your report. Gboard's clipboard suggestion needs nothing from us.
+5. Do not add libraries outside the approved list without asking me.
+6. Verify: ./gradlew :app:assembleDebug, with the real ending lines. Then run the app against the real server (make up in ../ZayWalServer) and walk register, login, logout, forgot password. The server sends real email only to its allowlisted test addresses, so ask me for the OTP, or ask me to switch the server to Mailpit. Say plainly what you did not run.
+7. Do not touch ../ZayWalServer or ../zaywal-docs. If the contract is wrong or missing something, stop and tell me instead of working around it.
+8. Do not commit unless I ask. Report what changed, what was verified, what was not.
 ```
