@@ -1,10 +1,10 @@
 # API conventions (shared by server, iOS, Android)
 
-Version 0.1, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs define paths, bodies and error codes. This file defines the envelope around them.
+Version 0.2, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs define paths, bodies and error codes. This file defines the envelope around them.
 
 ## Request
 - JSON body, `Content-Type: application/json`, UTF-8. HTTPS only.
-- Header `Accept-Language: my|en` is optional (used for email text). Header `X-Request-ID` is optional. The server generates one if missing and always returns it.
+- Header `Accept-Language: my|en|vi` is optional (used for email text, default `en`). Header `X-Request-ID` is optional. The server generates one if missing and always returns it.
 - Authenticated calls send `Authorization: Bearer <accessToken>`.
 - Money (later phases) is a whole-number integer. Never a float or a string.
 - Times are RFC 3339 UTC strings. Durations are whole seconds.
@@ -46,19 +46,29 @@ Version 0.1, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs de
 | 401 | Not signed in, bad or expired credentials | `invalid_credentials`, `token_invalid`, `token_expired` |
 | 403 | Signed in but not allowed | `forbidden` |
 | 404 | Not found (or hidden) | `not_found` |
+| 405 | Wrong method for a known path, sends an `Allow` header | `method_not_allowed` |
 | 409 | State conflict | `conflict` |
 | 410 | Code or token expired | `otp_expired`, `token_expired` |
+| 413 | Body larger than 1 MiB | `payload_too_large` |
+| 415 | `Content-Type` is not `application/json` | `unsupported_media_type` |
 | 422 | Valid shape but rejected by a rule | `otp_invalid`, `otp_locked` |
 | 429 | Rate limited, send `Retry-After` header and `details.retryAfter` | `rate_limited` |
 | 500 / 503 | Server fault, dependency down | `internal_error`, `unavailable` |
+
+`token_expired` has two statuses, chosen by the kind of token:
+- `registrationToken` and `resetToken` (single use, 10 minutes): `410`. This also answers a token that was already used.
+- Refresh token past its lifetime: `401`. The client signs out and shows the login screen.
+
+Every response uses the envelope, including `404`, `405`, `413`, `415` and panics (`500 internal_error`). A client never has to parse a non-envelope body.
 
 Every unexpected error returns `500 internal_error` with a generic message and a `requestId`. The detail goes to the server log only.
 
 ## Security headers and behaviour
 - Responses use `Cache-Control: no-store` on all auth endpoints.
 - Identical response body and similar timing for known and unknown emails where the spec says "no enumeration".
-- Request body size limit 1 MiB. Unknown JSON fields are rejected on auth endpoints.
+- Request body size limit 1 MiB. Unknown JSON fields and duplicate JSON keys are rejected on auth endpoints with `400 validation_failed`.
 - Logs never contain emails, passwords, codes, names or tokens. Log the `requestId`, route, status and duration.
 
 ## Change log
 - 0.1: first version. Replaces the bare `{ "code": ... }` error shape in `features/auth/spec.md`.
+- 0.2: added `method_not_allowed` (405), `payload_too_large` (413), `unsupported_media_type` (415), the `token_expired` 401 versus 410 rule, `vi` in `Accept-Language`, duplicate JSON keys rejected. Matches the server as built, see `handoff/MOBILE_AUTH_API_INTEGRATION.md`.
