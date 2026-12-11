@@ -165,6 +165,8 @@ Do not hardcode limits, use `retryAfter`. Today's defaults, for planning only. T
 
 The app language goes in `Accept-Language` for the OTP email (`my`, `en`, `vi`) and in `language` at register. The Burmese and Vietnamese email texts still need native-speaker review before launch.
 
+The code email is a styled HTML mail with a plain text fallback, sent from `noreply@sms.invisigate.asia`. It shows the 6-digit code in a large box, the expiry and a warning not to share it. Nothing in the app depends on its layout: the app only needs the 6 digits the user types. The email arrives within seconds in normal conditions, so show the resend countdown from `resendAfter` and tell the user to check spam. The sending domain was still only partially verified at the time of writing, so early mail may land in spam until its DNS records are complete.
+
 ## 6. iOS setup
 
 1. Trust the dev CA in the simulator (once per simulator): `xcrun simctl keychain booted add-root-cert <ZayWalServer>/.local/tls/ca.pem`. No App Transport Security exception is needed (the server is HTTPS and the host name `localhost` is in the certificate).
