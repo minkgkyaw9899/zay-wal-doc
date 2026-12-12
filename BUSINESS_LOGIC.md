@@ -1,6 +1,6 @@
 # ZayWal: Business Logic Specification
 
-Version: 0.5 (draft) | Status: For review | Audience: iOS, Android, Backend
+Version: 0.7 (draft) | Status: For review | Audience: iOS, Android, Backend
 
 Development process for all platforms: see `SDLC.md` in this folder. Changes to a business rule must update this file and its change log in the same PR as the spec.
 
@@ -471,7 +471,11 @@ The actor never receives a notification for their own action.
 
 ## 13. Data Integrity and Concurrency
 
-- **Offline entry** [DEFAULT]: clients may queue entries offline. Each carries a client-generated UUID for idempotency, so retries never duplicate.
+- **Offline entry** [DECIDED]: clients keep a local cache and may queue entries offline. Each queued entry carries a client-generated UUID `id` that is the idempotency key, so retries never duplicate: the server replays the original result for the same `id` and body from the same user, and answers `409 conflict` otherwise.
+- **Local copy is a cache:** the server stays the authority. The cache is per user, wiped on logout and on account switch, and never holds tokens.
+- **Never lose a user's entry silently:** a queued entry stays visible as Waiting until the server accepts it. If the server refuses it for a reason a retry cannot fix it shows as Failed with the reason, and the user chooses Retry or Discard. Logging out with unsent entries warns first.
+- **Needs the server:** actions whose result is made by the server (invites, joining, balances, cycle close) are not queued. The app says they need internet.
+Details: `features/offline/spec.md`.
 - **Concurrent edits:** optimistic concurrency with a version number per record. A stale edit is rejected with the latest data.
 - **Time:** store UTC, evaluate days in the **space timezone**.
 - **Money:** integers in whole kyat, currency fixed per space. Never floating point.
@@ -559,6 +563,7 @@ The actor never receives a notification for their own action.
 
 ## Change log
 
+- **0.7:** Offline-first rules in section 13 (cache, queued entries, id as idempotency key, failed entries, logout warning). Currencies for Spaces are MMK and USD only.
 - **0.6:** Invite link form `zaywal://join/<token>` and preview-before-join rule in section 8.
 - **0.5:** Email OTP (2-minute expiry) verifies the email at sign up and password reset. Login stays email + password.
 - **0.4:** Removed the fixed weekly budget and refill. The collector chooses a custom top-up amount each time, costs are cut automatically from it, the UI shows red with the over amount or green with the amount left, and the pre-filled request is each member's own overage.

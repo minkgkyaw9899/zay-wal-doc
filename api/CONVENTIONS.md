@@ -1,6 +1,6 @@
 # API conventions (shared by server, iOS, Android)
 
-Version 0.3, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs define paths, bodies and error codes. This file defines the envelope around them.
+Version 0.4, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs define paths, bodies and error codes. This file defines the envelope around them.
 
 ## Request
 - JSON body, `Content-Type: application/json`, UTF-8. HTTPS only.
@@ -69,6 +69,14 @@ Every unexpected error returns `500 internal_error` with a generic message and a
 - Reads use `GET` with no body. Identifiers in the path are UUIDs. A resource the caller may not know exists answers `404 not_found`, the same as a missing one.
 - Writes stay `POST` with a JSON body.
 
+## Idempotent creates (client ids)
+Clients that can work offline generate the identifier of a new resource themselves.
+- A create request may carry `id` (UUID v4). Spec says which creates accept it.
+- First time: `201` with the resource. Same `id`, same user, same body: `200` with the original resource, nothing created twice (a replay). Same `id` with a different body, or an `id` that belongs to another user: `409 conflict` with the same body in both cases, so existence is not revealed.
+- The server compares the meaningful fields after normalising (for example the trimmed name), not raw bytes.
+- A create without `id` still works: the server generates one (online-only clients).
+- Keep replay records at least 7 days.
+
 ## Security headers and behaviour
 - Responses use `Cache-Control: no-store` on all auth endpoints.
 - Identical response body and similar timing for known and unknown emails where the spec says "no enumeration".
@@ -76,6 +84,7 @@ Every unexpected error returns `500 internal_error` with a generic message and a
 - Logs never contain emails, passwords, codes, names or tokens. Log the `requestId`, route, status and duration.
 
 ## Change log
+- 0.4: idempotent creates with client `id` (offline-first). See `features/offline/spec.md`.
 - 0.3: authenticated requests, `GET` for reads, access token `token_expired` versus `token_invalid`. Needed by `features/spaces/spec.md`.
 - 0.1: first version. Replaces the bare `{ "code": ... }` error shape in `features/auth/spec.md`.
 - 0.2: added `method_not_allowed` (405), `payload_too_large` (413), `unsupported_media_type` (415), the `token_expired` 401 versus 410 rule, `vi` in `Accept-Language`, duplicate JSON keys rejected. Matches the server as built, see `handoff/MOBILE_AUTH_API_INTEGRATION.md`.

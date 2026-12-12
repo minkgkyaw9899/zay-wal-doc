@@ -4,7 +4,7 @@
 Rules: BUSINESS_LOGIC 3 (roles), 5.1 (create), 8 (invitations), 14 (security).
 
 - **Home:** lists my Spaces (name, my role, member count). Empty state offers Create and Join.
-- **Create:** name (1 to 60 characters after trimming, at least one letter, number or mark, no control or invisible characters), currency (`MMK` default, `VND`, `USD`), optional IANA `timezone` (default: client sends the device timezone). Cycle length 7 days and collection day Sunday are server defaults in this phase. The creator becomes Owner, first Collector and first active member.
+- **Create:** name (1 to 60 characters after trimming, at least one letter, number or mark, no control or invisible characters), currency (`MMK` default, `USD`), optional IANA `timezone` (default: client sends the device timezone), optional client `id` (UUID v4, idempotent create, see `api/CONVENTIONS.md` 0.4). Cycle length 7 days and collection day Sunday are server defaults in this phase. The creator becomes Owner, first Collector and first active member.
 - **Invite (Owner or Editor):** creates a token. Default life 24 hours, up to 7 days. Optional `maxUses`. Creating a new invite does not cancel older ones. An Owner can revoke an invite.
 - **Join:** the client first calls `preview` (no side effect) and shows the Space name and member count. The user taps Join, the client calls `accept`. A user who is already an active member gets `alreadyMember: true` and nothing changes. A user who was removed earlier joins again with a fresh membership (8.7).
 - **Link and QR:** `zaywal://join/<token>`. The QR holds the same text. The token is 43 characters of base64url (32 random bytes). It is stored hashed on the server and shown once at creation.
@@ -18,8 +18,8 @@ All endpoints need `Authorization: Bearer <accessToken>` and use the envelope in
 
 | Endpoint | Who | Request | Success |
 |---|---|---|---|
-| `GET /v1/spaces` | signed in | none | `200 { items: [Space] }` (my active memberships) |
-| `POST /v1/spaces` | signed in | `{ name, currency, timezone? }` | `201 { space }` |
+| `GET /v1/spaces` | signed in | none | `200 { items: [Space] }` (the complete list of my active memberships, no paging while the limit is 50; clients replace their cache with it) |
+| `POST /v1/spaces` | signed in | `{ id?, name, currency, timezone? }` | `201 { space }`, replay of the same `id` and body `200 { space }`, `id` collision `409 conflict` |
 | `GET /v1/spaces/{spaceId}` | member | none | `200 { space }` |
 | `POST /v1/spaces/{spaceId}/invites` | Owner, Editor | `{ expiresIn?, maxUses? }` | `201 { invite }` |
 | `POST /v1/spaces/{spaceId}/invites/{inviteId}/revoke` | Owner | `{}` | `200 {}` |
@@ -27,7 +27,7 @@ All endpoints need `Authorization: Bearer <accessToken>` and use the envelope in
 | `POST /v1/invites/accept` | signed in | `{ token }` | `200 { space, alreadyMember }` |
 
 ```json
-Space  = { "id": "uuid", "name": "Our House", "currency": "MMK", "role": "owner|editor|viewer", "memberCount": 3, "createdAt": "RFC 3339" }
+Space  = { "id": "uuid", "name": "Our House", "currency": "MMK", "timezone": "Asia/Yangon", "role": "owner|editor|viewer", "memberCount": 3, "createdAt": "RFC 3339" }
 Invite = { "id": "uuid", "token": "43 chars base64url", "link": "zaywal://join/<token>", "expiresAt": "RFC 3339", "maxUses": null }
 ```
 
@@ -61,6 +61,7 @@ S7. Expired or exhausted: `invite_expired`. Revoked or unknown token: `invite_in
 S8. Space full: the 21st member gets `space_full`.
 S9. Viewer cannot invite: `forbidden`. A non-member reading a Space gets `not_found`.
 S10. Removed member rejoins with a fresh invite and gets a fresh membership (8.7).
+S11a. Idempotent create: the same `POST /v1/spaces` with the same `id` and body sent three times creates one Space. The second and third answer `200` with the same Space. A different body with that `id` answers `409 conflict`.
 S11. Rate limit: repeated `preview` or `accept` returns `429` with `details.retryAfter`.
 
 ## Flagged concerns
