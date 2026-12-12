@@ -206,7 +206,7 @@ The code email is a styled HTML mail with a plain text fallback, sent from `nore
 
 ## 9. Not built yet (do not code against it)
 
-- No endpoint validates the access token yet, and there is no profile, account deletion or session list endpoint. The first protected route will say so in its own handoff.
+- The access token is now validated on the Spaces routes (see `MOBILE_SPACES_API_INTEGRATION.md`). There is still no profile, account deletion or session list endpoint. The first protected route will say so in its own handoff.
 - Social sign-in, biometrics and push are out of scope in this phase.
 - Production base URL, certificate and rate limits are not decided. Do not hardcode a host.
 - Regulated data: emails and names are personal data. Check with Legal or the Data Protection lead before sharing real data outside the team.

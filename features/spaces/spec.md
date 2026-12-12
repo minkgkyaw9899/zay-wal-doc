@@ -4,9 +4,9 @@
 Rules: BUSINESS_LOGIC 3 (roles), 5.1 (create), 8 (invitations), 14 (security).
 
 - **Home:** lists my Spaces (name, my role, member count). Empty state offers Create and Join.
-- **Create:** name (1 to 60 characters after trimming, at least one letter, number or mark, no control or invisible characters), currency (`MMK` default, `USD`), optional IANA `timezone` (default: client sends the device timezone), optional client `id` (UUID v4, idempotent create, see `api/CONVENTIONS.md` 0.4). Cycle length 7 days and collection day Sunday are server defaults in this phase. The creator becomes Owner, first Collector and first active member.
+- **Create:** name (1 to 60 characters after trimming, at least one letter, number or mark, no control or invisible characters), currency (`MMK` default, `USD`), optional IANA `timezone` (the client sends the device timezone; a missing or unknown value falls back to the server default `Asia/Yangon`, it is not an error), optional client `id` (UUID v4, idempotent create, see `api/CONVENTIONS.md` 0.4). Cycle length 7 days and collection day Sunday are server defaults in this phase. The creator becomes Owner, first Collector and first active member.
 - **Invite (Owner or Editor):** creates a token. Default life 24 hours, up to 7 days. Optional `maxUses`. Creating a new invite does not cancel older ones. An Owner can revoke an invite.
-- **Join:** the client first calls `preview` (no side effect) and shows the Space name and member count. The user taps Join, the client calls `accept`. A user who is already an active member gets `alreadyMember: true` and nothing changes. A user who was removed earlier joins again with a fresh membership (8.7).
+- **Join:** the client first calls `preview` (no side effect) and shows the Space name and member count. The user taps Join, the client calls `accept`. A user who is already an active member gets `alreadyMember: true` and nothing changes, even if the invite has since expired or used up its `maxUses` (a retry after a lost reply must succeed). A user who was removed earlier joins again with a fresh membership (8.7).
 - **Link and QR:** `zaywal://join/<token>`. The QR holds the same text. The token is 43 characters of base64url (32 random bytes). It is stored hashed on the server and shown once at creation.
 - **Logged-out user:** the client keeps the pending token in memory only, shows login or sign-up, then continues with `preview` (8.3, BUSINESS_LOGIC 4).
 
@@ -37,11 +37,11 @@ Error codes (in addition to those in CONVENTIONS):
 
 | Code | Status | When |
 |---|---|---|
-| `validation_failed` | 400 | bad name, currency, timezone, `expiresIn`, `maxUses`, or a token that is not 43 base64url characters |
+| `validation_failed` | 400 | bad name, currency, `expiresIn`, `maxUses`, or a token that is not 43 base64url characters |
 | `forbidden` | 403 | not Owner or Editor on invite create, not Owner on revoke |
 | `not_found` | 404 | Space does not exist or the caller is not a member (same reply, so existence is not revealed) |
 | `invite_invalid` | 404 | token unknown or revoked (same reply for both) |
-| `invite_expired` | 410 | token expired or `maxUses` reached |
+| `invite_expired` | 410 | token expired or `maxUses` reached, for a caller who is not yet an active member |
 | `space_full` | 409 | Space already has 20 active members |
 | `space_limit_reached` | 409 | caller reached the per-user Space limit [DEFAULT 50] |
 | `rate_limited` | 429 | too many requests, `details.retryAfter` |
@@ -56,8 +56,8 @@ S2. Many Spaces: the same user creates a second Space and joins a third. Home li
 S3. Invite and join (17.1, without notifications): the Owner creates an invite. B scans the QR, sees "Our House, 1 member", taps Join, and lands as Editor. memberCount becomes 2.
 S4. Link while logged out: B opens the link, signs up, and the preview continues automatically.
 S5. Preview has no side effect: previewing does not change memberCount or `maxUses`.
-S6. Already a member: accept returns `alreadyMember: true`, no second membership, no `maxUses` consumed.
-S7. Expired or exhausted: `invite_expired`. Revoked or unknown token: `invite_invalid` with the same body for both.
+S6. Already a member: accept returns `alreadyMember: true`, no second membership, no `maxUses` consumed. This wins over expired or used-up (S7) for an active member, on both `preview` and `accept`. Revoked or unknown tokens stay `invite_invalid` for everyone.
+S7. Expired or exhausted, for a caller who is not an active member: `invite_expired`. Revoked or unknown token: `invite_invalid` with the same body for both.
 S8. Space full: the 21st member gets `space_full`.
 S9. Viewer cannot invite: `forbidden`. A non-member reading a Space gets `not_found`.
 S10. Removed member rejoins with a fresh invite and gets a fresh membership (8.7).
@@ -67,7 +67,7 @@ S11. Rate limit: repeated `preview` or `accept` returns `429` with `details.retr
 ## Flagged concerns
 - **Security:** an invite token is a bearer secret. Hash at rest, short life, rate limits, one reply for unknown and revoked, never log tokens. A custom URL scheme can be claimed by another app, so a token alone must grant nothing: join needs a signed-in user and an explicit tap. Universal Links later remove the hijack risk.
 - **Personal data:** the preview shows only the Space name and member count, no names or emails.
-- **Server prerequisite:** the server does not yet validate access tokens on any route. That middleware ships first.
+- **Server prerequisite:** access token validation (401 `token_invalid` or `token_expired`) shipped with this feature and applies to every route in this spec.
 - **Single point of failure and cost:** same Postgres and Valkey as auth. No new vendor.
 - **Conflict check:** BUSINESS_LOGIC 8 says "link and QR" without a form. The link scheme and "preview before join" are added there in the same PR.
 
