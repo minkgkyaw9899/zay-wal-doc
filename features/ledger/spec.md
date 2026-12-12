@@ -1,0 +1,78 @@
+# Spec: Ledger slice 1 (from intent.md 2026-12-12)
+
+Rules: BUSINESS_LOGIC 3.3 (permissions), 5.2 (expenses), 5.3, 6 (cycle), 7.2 (shares), 7.4 (Fund and Advances), 7.5 (status), 7.9 (exact amounts), 11 (audit), 13. No business rule changes.
+
+## Behaviour
+- **Cycle:** one open cycle per Space (6.1). The client shows it, it never creates or closes it in this slice. The server creates the first cycle with the Space (start = creation date in the Space timezone).
+- **Cost status (7.5):** `available = fundAtStart + topUps`, `spent`, `over = outstanding Advances`. Over: red, icon, "Over by N". Within: green, icon, "N left". Equal is green with 0 left. All numbers come from the server.
+- **Daily totals:** one row per date in the cycle that has at least one expense: `date` (Space timezone, `YYYY-MM-DD`), `total`, `count`. Newest first. Deleted expenses are not counted.
+- **Add expense (Owner, Editor):** `amount` (positive integer), `fundingSource` (`FUND` default, `PERSONAL`), `date` (default today in the Space timezone, within the open cycle), `payerId` (default me), optional `note` (max 200 chars). Allocation is always `SHARED` in this slice. R-EXP-2: a `FUND` expense must have a collector as payer. If I am not a collector and keep `FUND`, I choose a collector as payer (`GET members` gives `isCollector`). `PERSONAL` creates an Advance for the payer (R-FUND-2).
+- **Edit / delete:** Owner and Editor, any expense in the open cycle (5.3), with `version`. Stale version: `409 version_conflict` with the latest expense in `details.current`, the client shows it and asks. Delete is a soft delete. `restore` brings it back (undo) while the cycle is open.
+- **My total (7.5 member card):** `yourCost` (my share), `paidIn`, `overBy = max(0, yourCost - paidIn)`, `credit = max(0, paidIn - yourCost)`. Extra and "please pay" arrive with top-up requests (slice 2).
+- **Members:** list of active members with `displayName`, `role`, `isCollector`, `share`, `paidIn`, `balance`. Everyone can read it (3.3).
+- **Shares:** server computes with 7.2 (person-days, largest remainder, sum exact). With no attendance data every member is present every day.
+- **Viewer:** read only. Add, edit, delete answer `403 forbidden`.
+
+## API and data changes
+All endpoints need `Authorization: Bearer <accessToken>`, use the envelope in `api/CONVENTIONS.md`, and the caller must be an active member (else `404 not_found`). Reads are `GET`, writes `POST`. Amounts are integers in the Space currency's smallest unit.
+
+| Endpoint | Who | Request | Success |
+|---|---|---|---|
+| `GET /v1/spaces/{spaceId}/cycle` | member | none | `200 { cycle, status, me, days }` |
+| `GET /v1/spaces/{spaceId}/members` | member | none | `200 { items: [Member] }` |
+| `GET /v1/spaces/{spaceId}/expenses?date=YYYY-MM-DD` | member | none | `200 { items: [Expense] }` (one day, oldest first, at most 200) |
+| `POST /v1/spaces/{spaceId}/expenses` | Owner, Editor | `{ id?, amount, fundingSource, payerId?, date?, note? }` | `201 { expense, cycle }`, replay `200`, `id` collision `409 conflict` |
+| `POST /v1/spaces/{spaceId}/expenses/{expenseId}/update` | Owner, Editor | `{ version, amount, fundingSource, payerId, date, note }` | `200 { expense, cycle }` |
+| `POST /v1/spaces/{spaceId}/expenses/{expenseId}/delete` | Owner, Editor | `{ version }` | `200 { expense, cycle }` |
+| `POST /v1/spaces/{spaceId}/expenses/{expenseId}/restore` | Owner, Editor | `{ version }` | `200 { expense, cycle }` |
+
+`update` replaces all editable fields. Every write answers with the new `cycle` object so the client shows the server's numbers at once.
+
+```json
+cycle   = { "cycle": { "id": "uuid", "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "state": "open" },
+            "status": { "available": 100000, "spent": 120000, "over": 20000, "left": 0 },
+            "me": { "yourCost": 31111, "paidIn": 25000, "overBy": 6111, "credit": 0 },
+            "days": [ { "date": "2026-12-12", "total": 15000, "count": 2 } ] }
+Expense = { "id": "uuid", "amount": 15000, "fundingSource": "FUND|PERSONAL", "allocation": "SHARED",
+            "payer": { "id": "uuid", "displayName": "Aye" }, "date": "YYYY-MM-DD", "note": "Rice",
+            "createdBy": { "id": "uuid", "displayName": "Aye" }, "version": 3,
+            "deleted": false, "createdAt": "RFC 3339", "updatedAt": "RFC 3339" }
+Member  = { "id": "uuid", "displayName": "Aye", "role": "owner|editor|viewer", "isCollector": true,
+            "share": 31111, "paidIn": 25000, "balance": -6111 }
+```
+`status.over` and `status.left` are never both above 0. `spent`, `available` and the member numbers obey the invariants in 13 (`F >= 0`, `AO >= 0`, `sum of balances = F - AO`).
+
+Error codes (in addition to CONVENTIONS):
+
+| Code | Status | When |
+|---|---|---|
+| `validation_failed` | 400 | amount not a positive integer, note too long, bad date, unknown `fundingSource` |
+| `forbidden` | 403 | Viewer writes |
+| `not_found` | 404 | Space, expense or member not visible to the caller |
+| `version_conflict` | 409 | stale `version`, `details.current` holds the latest Expense |
+| `cycle_closed` | 422 | date or expense belongs to a closed cycle (6.4) |
+| `collector_required` | 422 | `FUND` with a payer who is not a collector (R-EXP-2) |
+| `date_out_of_cycle` | 422 | date is outside the open cycle or before the payer joined |
+
+## Acceptance scenarios (extend BUSINESS_LOGIC 17, numbers assigned on merge)
+L1. Add default: Editor adds 15,000 (FUND, SHARED, today, me). The day row shows 15,000, status updates from the server's reply. Maps to 17.4 when it exceeds the Fund.
+L2. Red (17.5): 100,000 collected (seeded), cost 120,000. Status "Over by 20,000", my card "over by" matches the server, member overages 6,111 / 6,111 / 6,111 / 1,667 with D absent (needs attendance, otherwise equal split).
+L3. Green (17.6): 100,000 collected, cost 80,000. "20,000 left", no overage.
+L4. Exact amounts (17.3): 100,000 among 3 members shows 33,334 / 33,333 / 33,333.
+L5. Edit by another member (17.13): C edits A's expense, version increments, totals recompute.
+L6. Stale edit: two devices edit version 3. The second gets `version_conflict`, the app shows the latest and asks.
+L7. Closed cycle (17.14): dating an expense in a closed cycle answers `cycle_closed`.
+L8. Delete and undo: delete lowers the day total, Undo restores it, one expense remains.
+L9. Idempotent add: the same `id` and body sent three times creates one expense.
+L10. Viewer: add, edit and delete answer `forbidden`, the app hides the buttons.
+L11. Not a collector: Editor who is not a collector adds `FUND` with themself as payer, gets `collector_required`.
+
+## Flagged concerns
+- **Money correctness:** shares, Fund and Advances are server only. A client preview that disagrees with the server is a client bug. Human review for all money code.
+- **Personal data:** expenses and member totals are financial data tied to individuals. Check with Legal or the Data Protection lead before sharing real household data outside the team (including to an AI tool). Logs and crash reports carry no names or amounts.
+- **Concurrency:** `version` on every edit, never overwrite silently (13).
+- **Cost trap:** the cycle endpoint recomputes per request. Compute from the ledger with an index on (space, date), cache per cycle version if needed.
+- **Slice order risk:** without top-up recording, Fund is always 0 and status is always red on real data.
+
+## Out of scope
+Top-up recording and requests, attendance, `SPECIFIC` allocation, categories, receipt photos, cycle close and reopen, offline queue for expenses (the client still sends `id`), notifications, audit feed screen, export.
