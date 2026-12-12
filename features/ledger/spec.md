@@ -67,6 +67,29 @@ L9. Idempotent add: the same `id` and body sent three times creates one expense.
 L10. Viewer: add, edit and delete answer `forbidden`, the app hides the buttons.
 L11. Not a collector: Editor who is not a collector adds `FUND` with themself as payer, gets `collector_required`.
 
+## Slice 1.1 (added 2026-12-12 at the product owner's request): top-ups, day detail, attendance per day
+Rules: BUSINESS_LOGIC 3.3, 7.1 (attendance), 7.2 (shares), 7.4 R-FUND-3, 7.6 (collecting, tracking only), 13.
+
+- **Top-up (collector only):** a collector records cash received from a member: `memberId`, `amount` (positive integer), `date` (default today, inside the open cycle), client `id`. R-FUND-3 on the server: the amount first repays outstanding Advances (oldest first), the rest goes to the Fund, and the member's `paidIn` grows by the full amount. A non-collector gets `403 forbidden`. Everyone can read the list. Correcting a wrong top-up is out of scope (needs the dispute and reversal rules in 7.6).
+- **Day detail:** for one day the client shows the day `total`, how many members were present, and `perPerson`: that day's total split equally among the members present that day, largest remainder, sums exactly to the total. It is informational. A member's real share for the cycle stays person-days over the whole cycle (7.2), because bulk groceries are eaten over several days. The screen says so in one sentence.
+- **Attendance per day (7.1):** each member is `present` by default. Owner and Editors set it for anyone, Viewers cannot (3.3). Setting someone absent removes them from that day's split and from the cycle's person-days. Every change answers with the new `cycle` numbers. Closed cycle: `cycle_closed`.
+
+| Endpoint | Who | Request | Success |
+|---|---|---|---|
+| `GET /v1/spaces/{spaceId}/topups` | member | none | `200 { items: [TopUp] }` (open cycle, newest first) |
+| `POST /v1/spaces/{spaceId}/topups` | collector | `{ id?, memberId, amount, date? }` | `201 { topUp, cycle }`, replay `200`, `id` collision `409 conflict` |
+| `GET /v1/spaces/{spaceId}/days/{date}` | member | none | `200 { day }` |
+| `POST /v1/spaces/{spaceId}/days/{date}/attendance` | Owner, Editor | `{ memberId, present }` | `200 { day, cycle }` |
+
+```json
+TopUp = { "id": "uuid", "member": { "id": "uuid", "displayName": "Aye" }, "amount": 25000, "date": "YYYY-MM-DD", "recordedBy": { "id": "uuid", "displayName": "Aye" } }
+Day   = { "date": "YYYY-MM-DD", "total": 90000, "presentCount": 3, "perPerson": 30000,
+          "members": [ { "id": "uuid", "displayName": "Aye", "isMe": true, "present": true, "share": 30000 } ] }
+```
+`members[].share` is that member's part of the day (0 when absent). Same error codes as the rest of this spec, plus `validation_failed` for a bad amount, date or unknown member.
+
+Scenarios: L12 collector records 25,000 from B with an open Advance of 20,000: Advance repaid, 5,000 to the Fund, B's `paidIn` +25,000 (17.9). L13 an Editor who is not a collector records a top-up: `forbidden` (17.11). L14 D marked absent on one day: that day's `perPerson` rises, D's cycle share drops, the shares still sum to the cost (17.2). L15 Viewer toggles attendance: `forbidden`.
+
 ## Flagged concerns
 - **Money correctness:** shares, Fund and Advances are server only. A client preview that disagrees with the server is a client bug. Human review for all money code.
 - **Personal data:** expenses and member totals are financial data tied to individuals. Check with Legal or the Data Protection lead before sharing real household data outside the team (including to an AI tool). Logs and crash reports carry no names or amounts.
