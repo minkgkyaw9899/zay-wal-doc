@@ -9,7 +9,7 @@ Rules: BUSINESS_LOGIC 3.3 (permissions), 5.2 (expenses), 5.3, 6 (cycle), 7.2 (sh
 - **Add expense (Owner, Editor):** `amount` (positive integer), `fundingSource` (`FUND` default, `PERSONAL`), `date` (default today in the Space timezone, within the open cycle), `payerId` (default me), optional `note` (max 200 chars). Allocation is always `SHARED` in this slice. R-EXP-2: a `FUND` expense must have a collector as payer. If I am not a collector and keep `FUND`, I choose a collector as payer (`GET members` gives `isCollector`). `PERSONAL` creates an Advance for the payer (R-FUND-2).
 - **Edit / delete:** Owner and Editor, any expense in the open cycle (5.3), with `version`. Stale version: `409 version_conflict` with the latest expense in `details.current`, the client shows it and asks. Delete is a soft delete. `restore` brings it back (undo) while the cycle is open.
 - **My total (7.5 member card):** `yourCost` (my share), `paidIn`, `overBy = max(0, yourCost - paidIn)`, `credit = max(0, paidIn - yourCost)`. Extra and "please pay" arrive with top-up requests (slice 2).
-- **Members:** list of active members with `displayName`, `role`, `isCollector`, `share`, `paidIn`, `balance`. Everyone can read it (3.3).
+- **Members:** list of active members with `displayName`, `role`, `isCollector`, `isMe` (true for the caller, so the client can default the payer), `share`, `paidIn`, `balance`. Everyone can read it (3.3).
 - **Shares:** server computes with 7.2 (person-days, largest remainder, sum exact). With no attendance data every member is present every day.
 - **Viewer:** read only. Add, edit, delete answer `403 forbidden`.
 
@@ -37,7 +37,7 @@ Expense = { "id": "uuid", "amount": 15000, "fundingSource": "FUND|PERSONAL", "al
             "payer": { "id": "uuid", "displayName": "Aye" }, "date": "YYYY-MM-DD", "note": "Rice",
             "createdBy": { "id": "uuid", "displayName": "Aye" }, "version": 3,
             "deleted": false, "createdAt": "RFC 3339", "updatedAt": "RFC 3339" }
-Member  = { "id": "uuid", "displayName": "Aye", "role": "owner|editor|viewer", "isCollector": true,
+Member  = { "id": "uuid", "displayName": "Aye", "role": "owner|editor|viewer", "isCollector": true, "isMe": true,
             "share": 31111, "paidIn": 25000, "balance": -6111 }
 ```
 `status.over` and `status.left` are never both above 0. `spent`, `available` and the member numbers obey the invariants in 13 (`F >= 0`, `AO >= 0`, `sum of balances = F - AO`).
