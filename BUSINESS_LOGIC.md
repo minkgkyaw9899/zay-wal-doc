@@ -1,6 +1,6 @@
 # ZayWal: Business Logic Specification
 
-Version: 0.9 (draft) | Status: For review | Audience: iOS, Android, Backend
+Version: 0.10 (draft) | Status: For review | Audience: iOS, Android, Backend
 
 Development process for all platforms: see `SDLC.md` in this folder. Changes to a business rule must update this file and its change log in the same PR as the spec.
 
@@ -80,7 +80,8 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 | Set attendance for self | Yes | Yes | No |
 | Set attendance for others | Yes | Yes [DEFAULT] | No |
 | Create invite link / QR | Yes | Yes [DEFAULT] | No |
-| Change a member's role | Yes | No | No |
+| Change another member's role (Editor or Viewer) | Yes, no approval | No | No |
+| Lower my own role (Editor to Viewer) | n/a, the Owner cannot (10.3) | Yes, no approval | n/a |
 | Reset balance (6.3) | Yes | No | No |
 | Adjust a member's due manually (with reason) | Yes | Yes [DEFAULT] | No |
 | Record top-up received, payout, handover | Collector only | Collector only | Collector only |
@@ -88,16 +89,18 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 | Tell collector "I have paid" | Yes | Yes | Yes |
 | Appoint / remove collectors | Yes | No | No |
 | Set default top-up suggestion | Yes | No | No |
-| Start removal request / vote | Yes | Yes | Yes [DEFAULT] |
-| Rename space / change settings | Yes | No | No |
+| Start a removal request | Yes | Yes | No |
+| Vote on a request (removal, space deletion, ownership transfer) | Yes | Yes | Yes |
+| Rename space / change settings | Yes, no approval | No | No |
 | Transfer ownership | Yes | No | No |
-| Delete space | Yes | No | No |
+| Request space deletion (10.2) | Yes, then every other member must approve | No | No |
 | Leave space voluntarily | Yes (after transferring ownership) | Yes | Yes |
 
 **Rules**
 - R-ROLE-1: Every member has exactly one role per space.
 - R-ROLE-2: Exactly one Owner. Ownership changes only by explicit transfer (see 10.3).
 - R-ROLE-3: Roles and collector rights are enforced on the **server**. Clients hide UI but never rely on it.
+- R-ROLE-5 [DECIDED 0.10]: The **Owner** changes any other member's role between Editor and Viewer **without approval**. A member may **lower their own role** (Editor to Viewer) without approval, but never raise it. The **Owner cannot lower their own role**: the only way the Owner role moves is an ownership transfer (10.3). Nobody can set another member to Owner directly.
 - R-ROLE-4: Role controls data-entry rights, not cost liability. A Viewer present on a day is still charged for it.
 
 ---
@@ -396,21 +399,24 @@ Money has to be exact in the ledger but practical in cash.
 - Any member may leave. The leave date is recorded. The Owner must transfer ownership first (10.3).
 - The member becomes a **former member** with balances intact (7.10).
 
-### 9.2 Removal by vote [DECIDED]
-Any member can start a removal request against any other member, including the Owner (see 9.4).
+### 9.2 Removal by vote [DECIDED, changed 0.10]
+The **Owner or an Editor** can start a removal request against any other member, including the Owner (see 9.4). A Viewer cannot start one but can vote.
 
 **Approval rule**
-- The requester counts as the first approval.
-- One additional approval from a different member, **excluding the target**, completes the vote.
-- Small spaces: if only 2 non-target members exist, both must approve. If only 1 non-target member exists, that member's approval suffices.
+- **Voters** are every active member except the target. The requester counts as the first approval.
+- The removal is approved when approvals are **more than half of the voters** (a strict majority). With 1 voter, that voter's approval suffices. With 2 voters, both must approve.
+- **The Owner can block it:** one rejection by the Owner cancels the request (unless the Owner is the target).
 - The target cannot vote on their own removal. They are notified and may comment.
-- A request expires after **48 hours** [DEFAULT]. Any non-target member can reject, and the request is cancelled if approval becomes impossible.
+- A request expires after **48 hours** [DEFAULT]. It is cancelled early if a majority becomes impossible, and the requester can cancel it.
 - Only one active removal request per target at a time.
 
 **On approval**
 - Target becomes a former member with `left_at = approval time`, reason `REMOVED`.
 - Target loses access to space data immediately but keeps a read-only view of their own final balance until it is cleared. [DEFAULT]
 - All members are notified.
+
+### 9.2a Requests screen [DECIDED 0.10]
+Settings has a **Requests** list. Every member sees the open requests that need their vote or that they started: removal (9.2), space deletion (10.2) and ownership transfer (10.3). Each shows who asked, the target, what it is about, approvals so far against needed, time left, and the member's own vote. A member votes Approve or Reject, once, and can change an Approve to Reject until it completes. The requester can cancel. Finished requests (approved, rejected, expired, cancelled) stay visible for 30 days. A new open request notifies all voters (12) and cannot be muted.
 
 ### 9.3 Former member accounting [DECIDED]
 - A former member is charged shares through the **leave date, inclusive**, and nothing after.
@@ -431,19 +437,20 @@ Any member can start a removal request against any other member, including the O
 ### 10.1 States
 `ACTIVE` > `ARCHIVED` (read-only) > `PENDING_DELETION` (30-day grace) > `DELETED` (purged).
 
-### 10.2 Deletion rule [DECIDED]
-Only the **Space Owner** may delete, and only when **both** hold:
+### 10.2 Deletion rule [DECIDED, changed 0.10]
+Only the **Space Owner** may request deletion, and **every other active member must approve** it. Deleting needs all of:
 1. **Nothing unsettled:** no open dues, no outstanding Advances, and every member's remaining credit has been **paid out or explicitly closed out** by the Owner (recorded, all members notified), so the Fund is 0.
-2. **No member activity in the last 15 days.** Activity means any create/edit/delete of an expense, attendance, top-up record, vote, or payout. Merely opening the app does not count.
+2. **No member activity in the last 15 days.** Activity means any create/edit/delete of an expense, attendance, top-up record, vote, or payout. Merely opening the app does not count. Opening, approving or rejecting this request does not count as activity.
+3. **Approval by all other active members** within **7 days**. The Owner types the Space name to start the request. One rejection or expiry cancels it and the Space stays. The Owner may cancel it.
 
-If either fails, deletion is blocked with the exact reason.
+The conditions in 1 and 2 are checked when the request is made and again when the last approval arrives. If either fails then, the request is cancelled with the exact reason. A space with only the Owner needs no approvals.
 
-On deletion: `PENDING_DELETION` for 30 days (restorable by the Owner), all members notified. After 30 days, data is purged, with an export (CSV/PDF) offered first. [DEFAULT]
+On the final approval: `PENDING_DELETION` for 30 days (restorable by the Owner), all members notified. After 30 days, data is purged, with an export (CSV/PDF) offered first. [DEFAULT]
 
 **Suggested addition [DEFAULT]:** the Owner can **archive** at any time (read-only, hidden from the active list) without meeting these conditions.
 
 ### 10.3 Ownership transfer
-The Owner picks an active member who must accept. Roles swap (previous Owner becomes Editor). Collector assignments are independent and unchanged. Audited and notified to all.
+The Owner picks an active member who must accept (a request in 9.2a, no one else votes, it expires after 7 days). Roles swap (previous Owner becomes Editor). Collector assignments are independent and unchanged. Audited and notified to all. The Owner can never lower their own role without a transfer (R-ROLE-5).
 
 ### 10.4 Dormant spaces
 If every member has left, the space auto-archives and is purged after 90 days. [DEFAULT]
@@ -452,11 +459,17 @@ If every member has left, the space auto-archives and is purged after 90 days. [
 One place for everything about the Space itself, visible to every member, with actions shown by role (R-ROLE-3: the server enforces).
 - **Info:** name, currency, timezone, member count, my role. Read-only for now.
 - **Members:** each active member with display name, role and a Collector mark. **No email or other personal data is shown to other members** (14). A former member shows as "former".
+- **Name (Owner):** rename the Space, no approval. 1 to 60 characters, all members notified. Currency and timezone cannot change.
+- **Members:** each active member with display name, role and a Collector mark. **No email or other personal data is shown to other members** (14). A former member shows as "former". Tapping a member opens:
+  - **Change role (Owner, for others):** Editor or Viewer, no approval (R-ROLE-5). A member can lower **their own** role the same way. The Owner's own row has no role control and explains why.
+  - **Remove (Owner, Editor):** starts a removal request (9.2). It does not remove anyone directly. A confirmation names the member and says how many approvals are needed.
 - **Invite (Owner, Editor):** create a link or QR (8).
+- **Requests (every member):** the list in 9.2a, with a badge for requests waiting on me.
 - **Leave (any member):** per 9.1. The Owner must transfer ownership first, so the Owner sees the reason instead of a button that fails.
+- **Transfer ownership (Owner):** per 10.3.
 - **Reset balance (Owner only):** per 6.3, with the figures that will be cleared shown first, a typed-name confirmation and an optional note.
-- **Delete (Owner only):** per 10.2. The screen first asks the server whether deletion is allowed and shows **every blocking reason** in plain words (open dues, outstanding Advances, Fund not zero, activity in the last 15 days). The destructive confirmation names the Space and needs the Owner to type its name.
-- Later, not in 0.8: rename, change roles and collectors, ownership transfer, archive (3.3, 3.2, 10.3, 10.2).
+- **Delete (Owner only):** per 10.2. The screen first asks the server whether deletion is allowed and shows **every blocking reason** in plain words (open dues, outstanding Advances, Fund not zero, activity in the last 15 days). Only when none apply, the Owner types the Space name and **sends a deletion request** that all members approve in Requests. The Space is not deleted until the last approval.
+- Later: collector changes, archive (3.2, 10.2).
 
 ---
 
@@ -597,11 +610,17 @@ Details: `features/offline/spec.md`.
 26. **History totals:** with range 1 Nov to 14 Dec grouped by Months, the two month totals add up to the range total, and grouped by Weeks the week rows add up to the same total. A week spanning two months is one Weeks row and split by date in Months (R-HIST-4). Deleting an expense lowers its rows at once.
 27. **Running balance:** top-ups 100,000 and spending 120,000 in November, then 30,000 of spending in December with no new top-up. The status is red "Over by 50,000" in December, the same overage carried, and December alone shows 30,000 spent.
 28. **Reset:** the Owner resets with 20,000 left. The balance, paid in and shares start at zero, the 20,000 credit is forgiven (the confirmation said so), History still shows every earlier entry, and editing an entry dated before the reset is rejected `period_locked`.
+29. **Role changes:** the Owner sets Aye from Editor to Viewer with no approval and Aye loses the add button. Aye cannot raise themself back. A Viewer cannot change anyone's role. An Editor lowers their own role to Viewer. The Owner's own row shows no role control.
+30. **Removal by majority:** 5 members, A (Editor) requests removal of D. Voters are A, B, C, E (4). A counts as 1. B approves (2, not more than half of 4). C approves (3 is more than 2), D is removed. Had the Owner rejected, the request would be cancelled.
+31. **Delete needs everyone:** with the delete checks clear, the Owner types the name and sends the request. 3 other members each get it in Requests. Two approve and one rejects: the Space stays and the request shows rejected. Repeating with all three approving moves the Space to deletion pending. An expired request leaves the Space untouched.
+32. **Requests list:** a member with a waiting request sees a badge, opens Requests, sees who asked, approvals against needed and the time left, approves once, and sees their vote. The target of a removal sees the request but has no vote buttons.
+33. **Rename and transfer:** the Owner renames the Space and all members see the new name. The Owner sends an ownership transfer to Aye. Aye accepts, Aye is Owner, the old Owner is an Editor and can now lower their own role.
 
 ---
 
 ## Change log
 
+- **0.10:** Settings: rename (Owner), change another member's role (Owner, no approval), lower own role (any member, no approval), Owner cannot lower own role (R-ROLE-5). Removal by vote is now strict majority of voters with Owner block, started by Owner or Editor (9.2). Space deletion needs every other member's approval within 7 days (10.2). New Requests list (9.2a). Ownership transfer is a request the target accepts. Scenarios 29 to 33.
 - **0.9:** Removed billing cycles, collection day and closing (section 6 rewritten). Running balance since the last reset (6.2), Owner-only Reset balance (6.3), edit window of the current and previous month (6.4), calendar months for the main screen, History filtered by a date range with Group by weeks, months or years (6.7). Per-person shares are worked out per calendar month (7.2). Scenarios 14, 24, 26 changed and 27, 28 added.
 - **0.8:** Daily view and filters (6.6), History and reports by cycle, month and year (6.7, R-HIST-1 to 5), Space settings screen (10.5), scenarios 24 to 26.
 - **0.7:** Offline-first rules in section 13 (cache, queued entries, id as idempotency key, failed entries, logout warning). Currencies for Spaces are MMK and USD only.

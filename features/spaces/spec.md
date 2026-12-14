@@ -64,6 +64,42 @@ S10. Removed member rejoins with a fresh invite and gets a fresh membership (8.7
 S11a. Idempotent create: the same `POST /v1/spaces` with the same `id` and body sent three times creates one Space. The second and third answer `200` with the same Space. A different body with that `id` answers `409 conflict`.
 S11. Rate limit: repeated `preview` or `accept` returns `429` with `details.retryAfter`.
 
+## Slice 4 (added 2026-12-14): rename, roles, removal, requests, ownership transfer
+Rules: BUSINESS_LOGIC 0.10 sections 3.3 (matrix), R-ROLE-5, 9.2, 9.2a, 10.2, 10.3, 10.5. This changes slice 2's direct `POST .../delete`: **deletion is now a request** and the direct endpoint is removed. `POST .../leave` and `GET .../delete-check` are unchanged. `delete-check` answers the same four reasons and is also run when the request is created and when the last approval arrives.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `POST /v1/spaces/{id}/rename` `{name}` | Owner | 1 to 60 chars. `403 forbidden` otherwise, `400 validation_failed`. Returns the Space. |
+| `POST /v1/spaces/{id}/members/{memberId}/role` `{role}` | Owner for others, any member for self | `role` is `editor` or `viewer`. A self change may only lower (`editor` to `viewer`). Owner on self or any change to or from `owner`: `403 owner_role_locked`. Raising your own role: `403 forbidden`. Returns the Member. |
+| `POST /v1/spaces/{id}/requests` `{type, targetMemberId?, confirmName?, id}` | see type | `id` client UUID (idempotent). Types below. Returns the Request. |
+| `GET /v1/spaces/{id}/requests?status=open\|closed` | any active member | Open ones, or finished within 30 days. |
+| `GET /v1/requests/open-count` | any user | `{count}` of open requests waiting on me, across all my Spaces (for a badge). |
+| `POST /v1/spaces/{id}/requests/{requestId}/approve` | voters | Once. Completes the action when the rule is met. |
+| `POST /v1/spaces/{id}/requests/{requestId}/reject` | voters | Cancels the request, except where only the Owner's rejection blocks (removal). |
+| `POST /v1/spaces/{id}/requests/{requestId}/cancel` | requester | Only while open. |
+
+Request types
+- `removal`: needs `targetMemberId`. Starter: Owner or Editor. Voters: active members except the target. Done when approvals are more than half of voters (requester counts as one). An Owner rejection cancels it (unless the Owner is the target). Expires in 48 hours.
+- `delete_space`: Starter: Owner, needs `confirmName` (exact). Server runs `delete-check` first: `409 delete_blocked` with `details.reasons`. Voters: every other active member, all must approve. Expires in 7 days. With no other member it completes at once.
+- `ownership_transfer`: needs `targetMemberId` (an active member). Starter: Owner. Only the target votes and must approve. Expires in 7 days. On approval roles swap (old Owner becomes Editor).
+
+```json
+Request = { "id": "uuid", "type": "removal|delete_space|ownership_transfer",
+            "status": "open|approved|rejected|expired|cancelled",
+            "requestedBy": { "id": "uuid", "displayName": "Aye" },
+            "target": { "id": "uuid", "displayName": "Hla" },
+            "createdAt": "ISO UTC", "expiresAt": "ISO UTC",
+            "approvals": 2, "needed": 3, "myVote": "approve|reject|none", "canVote": true, "canCancel": false,
+            "reason": null }
+```
+`target` is null for `delete_space`. `reason` is set on `cancelled` or `rejected` (for example `delete_blocked`, `owner_rejected`, `expired`). The client shows `approvals` against `needed` as the server gives them and never decides an outcome.
+
+Errors added: `owner_role_locked` 403, `delete_blocked` 409 (already), `request_exists` 409 (one open removal per target, one open delete or transfer per Space), `request_closed` 409 (vote on a finished request), `already_voted` 409, `not_a_voter` 403, `member_not_found` 404.
+
+Notifications (phase 12, not this slice): new request to all voters, outcome to everyone.
+
+Scenarios: BUSINESS_LOGIC 17.29 to 17.33.
+
 ## Flagged concerns
 - **Security:** an invite token is a bearer secret. Hash at rest, short life, rate limits, one reply for unknown and revoked, never log tokens. A custom URL scheme can be claimed by another app, so a token alone must grant nothing: join needs a signed-in user and an explicit tap. Universal Links later remove the hijack risk.
 - **Personal data:** the preview shows only the Space name and member count, no names or emails.
