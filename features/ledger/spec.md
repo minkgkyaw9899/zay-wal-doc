@@ -123,6 +123,48 @@ Errors: as above, plus `not_found` for an unknown `cycleId`. A former member get
 Scenarios: L20 Settings shows info and members without emails. L21 Owner opens Delete with an open Advance and activity today: both reasons shown, nothing deleted, `delete` answers `422 delete_blocked` (17.25). L22 Editor sees no Delete (`forbidden` if called, 17.21). L23 the Owner has no Leave button and `leave` answers `owner_must_transfer`. L24 after Delete succeeds the Space leaves the list.
 Scenarios: L16 daily list shows empty days as 0 and a filter by payer changes day totals but not the status card (17.24). L17 quick add on yesterday's row opens the sheet with that date and saves to that day. L18 History weeks row of a closed cycle equals its snapshot, month totals equal the sum by expense date (17.26). L19 Viewer sees all three tabs but no `+` and no Record top-up.
 
+## Slice 3 (added 2026-12-14): calendar months, running balance, reset, History range filter
+Supersedes every "cycle" part of slices 1 to 2. Rules: BUSINESS_LOGIC 0.9 sections 6.1 to 6.7, 7.2, 7.3, 7.5, 10.5, R-HIST-1 to 5. There is no cycle, no `cycle_closed`, no `date_out_of_cycle`, no `cycles/{id}`, and Space no longer has `cycleLengthDays` or `collectionDay`.
+
+**Changed endpoints**
+
+| Endpoint | Replaces | Notes |
+|---|---|---|
+| `GET /v1/spaces/{spaceId}/summary?month=YYYY-MM` | `GET .../cycle` | `month` optional, default the current month in the Space timezone. Only the current and previous month are allowed, else `400 validation_failed`. |
+| `GET .../members?month=YYYY-MM` | `GET .../members` | `month` optional (default current). Needed for the month detail in History. |
+| `GET .../days?from&to&payerId` | same | Range may reach any month (at most 62 days, 3 years back), days outside the edit window are read-only. |
+| `GET .../history?from=YYYY-MM-DD&to=YYYY-MM-DD&group=week\|month\|year&cursor=` | `history?period=` | Range at most 3 years. Returns `{ items, nextCursor, total, resets }`. |
+| `POST .../reset` | new | Owner only. `{ confirmName, note? }`. `200 { lastReset, summary }`. `400 validation_failed` if `confirmName` is not exact, `403 forbidden` for non-Owner. |
+
+All writes (`expenses`, `topups`, `days/{date}/attendance`) now answer with `summary` where they answered with `cycle`, and refuse a date outside the edit window (6.4) with `422 period_locked` (before last month or before the last reset) or `422 date_in_future`.
+
+```json
+summary = { "period": { "month": "2026-12", "startDate": "2026-12-01", "endDate": "2026-12-31", "editable": true },
+            "status": { "available": 100000, "spent": 95500, "over": 0, "left": 4500 },
+            "month":  { "spent": 95500, "topUps": 100000 },
+            "me":     { "yourCost": 25467, "paidIn": 25000, "overBy": 467, "credit": 0, "monthCost": 25467 },
+            "days":   [ { "date": "2026-12-14", "total": 8000, "count": 1 } ],
+            "lastReset": { "date": "2026-11-20", "left": 4000, "over": 0, "note": "New year" } }
+Member  = { "id": "uuid", "displayName": "Aye", "role": "editor", "isCollector": false, "isMe": false,
+            "share": 25467, "monthShare": 25467, "paidIn": 25000, "balance": -467 }
+HistoryRow = { "key": "2026-12-07 | 2026-12 | 2026", "group": "week|month|year",
+               "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "spent": 120000, "topUps": 100000, "expenseCount": 14 }
+history   = { "items": [HistoryRow], "nextCursor": null, "total": { "spent": 0, "topUps": 0, "expenseCount": 0 },
+              "resets": [ { "date": "2026-11-20", "left": 4000, "over": 0, "note": "New year" } ] }
+```
+`status` is the running balance since `lastReset` (6.2): `available` all top-ups, `spent` all costs, `over` outstanding Advances, `left` the Fund when `over` is 0. `status.over` and `status.left` are never both above 0. `month` is this calendar month's spending and top-ups only. `me` and each member's `share`, `paidIn`, `balance` are also since the last reset, while `monthShare` and `monthCost` are this month only (7.2). `lastReset` is null when the Space was never reset. `editable` is false for a month outside the edit window.
+
+Week keys are the Monday date. Week and month groups are clipped to the range (R-HIST-2). A month row opens `members?month=` for that month.
+
+**Screens (iOS)**
+- Space screen: the cost card shows the running status (red or green, icon plus words) and a line "This month: spent X, topped up Y". Tabs: Daily spend, Top-up, History, Settings.
+- Daily spend: period menu (This month, Last month, Last 7 days, Choose dates) and Paid by. Quick add `+` and "Open a day" only inside the edit window.
+- Top-up tab: collected since the reset, my breakdown (cost so far, paid in, over or left), each person's cost this month plus their running over or left, top-up list.
+- History tab: the same filter bar pattern, presets (This month, Last month, Last 3 months, This year, Choose dates) plus a Group by menu (Weeks, Months, Years), a total on top, row list, reset markers, month rows open the month detail.
+- Settings tab: info without cycle fields, members, invite, **Reset balance** (Owner), leave, delete. Reset shows what will be cleared (status and `lastReset`), says credits and debts are forgiven, needs the typed Space name and an optional note.
+
+Scenarios: L25 running balance (17.27). L26 Reset by the Owner clears status and member positions, History keeps everything, an older entry is `period_locked` (17.28). L27 a non-Owner gets `403` and sees no Reset. L28 Daily spend "Last month" lists last month's days and quick add still works there (inside the window), "Choose dates" over October is read-only. L29 History range 1 Nov to 14 Dec grouped by Months and by Weeks adds up to the same total (17.26). L30 a future date is `date_in_future`.
+
 ## Flagged concerns
 - **Money correctness:** shares, Fund and Advances are server only. A client preview that disagrees with the server is a client bug. Human review for all money code.
 - **Personal data:** expenses and member totals are financial data tied to individuals. Check with Legal or the Data Protection lead before sharing real household data outside the team (including to an AI tool). Logs and crash reports carry no names or amounts.

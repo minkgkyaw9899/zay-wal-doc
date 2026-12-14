@@ -1,6 +1,6 @@
 # ZayWal: Business Logic Specification
 
-Version: 0.8 (draft) | Status: For review | Audience: iOS, Android, Backend
+Version: 0.9 (draft) | Status: For review | Audience: iOS, Android, Backend
 
 Development process for all platforms: see `SDLC.md` in this folder. Changes to a business rule must update this file and its change log in the same PR as the spec.
 
@@ -17,8 +17,8 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 **Goals**
 - Replace manual tracking and calculation of shared household food costs.
 - Let every member enter data, with everyone notified of changes.
-- Produce a fair, explainable amount per member each week, including partial attendance.
-- Track the shared Fund, advances, and who has paid each weekly collection.
+- Produce a fair, explainable amount per member each month, including partial attendance.
+- Track the shared Fund, advances, and who has paid in.
 - Keep an audit trail so disputes can be resolved without arguments.
 
 **Non-goals (v1)**
@@ -36,7 +36,7 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 | Member | A user's membership in a space. A user can belong to many spaces. |
 | Active member | Member currently in the space. |
 | Former member | Member who left or was removed. Stays in history up to the leave date. |
-| Cycle | A billing period, default 7 days. |
+| Month | A calendar month in the Space timezone. The unit of the main screen, the daily list and each person's cost (6.1). There are no billing cycles. |
 | Top-up amount | What a collector asks members to put in. **Custom each time**, not a fixed price and not a refill target. |
 | Over amount | How much the actual cost exceeds the available money. Shown in red. Equals the outstanding Advances. |
 | Collector | A member who collects top-ups and holds cash. Default is the Space Owner. A responsibility, not an RBAC role. |
@@ -48,7 +48,7 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 | Share | The part of the actual cost charged to one member. |
 | Balance | For one member: money paid in minus shares charged. Positive is a credit, negative means they owe. |
 | Request | What one member is asked to pay in a top-up request: their own overage plus any custom extra. |
-| Collection round | The recurring event (default Sunday) where members are asked to top up. |
+| Reset | An Owner action that starts the running balance again from zero (6.3). |
 
 ---
 
@@ -81,13 +81,13 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 | Set attendance for others | Yes | Yes [DEFAULT] | No |
 | Create invite link / QR | Yes | Yes [DEFAULT] | No |
 | Change a member's role | Yes | No | No |
-| Close cycle / generate collection plan | Yes | Yes [DEFAULT] | No |
+| Reset balance (6.3) | Yes | No | No |
 | Adjust a member's due manually (with reason) | Yes | Yes [DEFAULT] | No |
 | Record top-up received, payout, handover | Collector only | Collector only | Collector only |
 | Send top-up request notification | Collector only | Collector only | Collector only |
 | Tell collector "I have paid" | Yes | Yes | Yes |
 | Appoint / remove collectors | Yes | No | No |
-| Set collection day and default top-up suggestion | Yes | No | No |
+| Set default top-up suggestion | Yes | No | No |
 | Start removal request / vote | Yes | Yes | Yes [DEFAULT] |
 | Rename space / change settings | Yes | No | No |
 | Transfer ownership | Yes | No | No |
@@ -117,7 +117,7 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 
 ### 5.1 Create a space
 1. Any logged-in user can create a space.
-2. Required: name. Optional: currency (default **MMK**), cycle length (default **7** days), timezone (default device timezone), collection day (default Sunday), optional default top-up suggestion.
+2. Required: name. Optional: currency (default **MMK**), timezone (default device timezone), optional default top-up suggestion.
 3. Creator becomes Space Owner, the first Collector, and the first active member.
 4. A user can own multiple spaces. [DEFAULT]
 5. Space size limit: 20 members. [DEFAULT]
@@ -131,7 +131,7 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 | funding source | `FUND` (paid from collected money by a collector, default) or `PERSONAL` (the payer used their own money, which becomes an Advance). |
 | allocation | `SHARED` (default, split by person-days, see 7.2) or `SPECIFIC` (only chosen participants pay, for special items such as a birthday cake for two). |
 | participants | Required only for `SPECIFIC`. Split equally unless custom amounts are given. |
-| date | Defaults to today. Backdating allowed within the open cycle. |
+| date | Defaults to today. Backdating allowed inside the edit window (6.4). |
 | category | Optional (groceries, gas, rice, eating out, other). |
 | note / photo | Optional receipt photo. |
 
@@ -140,57 +140,56 @@ Rules:
 - R-EXP-2: A `FUND` expense must have a collector as payer. Any Editor may record it on the collector's behalf, and the collector is notified and can dispute it.
 - R-EXP-3: Members who are absent or have left cannot be charged for `SHARED` costs on those days (7.1). `SPECIFIC` participants must be members present or active on the expense date.
 - R-EXP-4: Every create, edit, and delete is written to the audit log (see 11).
-- R-EXP-5: The Fund and Advances are **always recomputed from the full ledger in time order**. They are never patched by hand. Editing or deleting an expense is allowed only while its cycle is open (6.3).
+- R-EXP-5: The Fund and Advances are **always recomputed from the full ledger in time order**. They are never patched by hand. Editing or deleting an expense is allowed only inside the edit window (6.4).
 
 ### 5.3 Editing others' data [DECIDED direction, details DEFAULT]
-- Editors may modify any expense or attendance record in the **open cycle**.
+- Editors may modify any expense or attendance record inside the **edit window** (6.4).
 - Every edit by someone other than the original author stores before/after values with the editor's identity and notifies the original author and any member whose share changed.
 
 ---
 
-## 6. Billing Cycle
+## 6. Calendar, Running Balance and Reset
 
-### 6.1 Definition
-- A space has one **open cycle**. Default length 7 days (configurable 1 to 31). The last day of the cycle is the **collection day** (default Sunday).
-- Status: `OPEN` > `CLOSED` > `SETTLED`.
-- On the collection day the app prompts Owner, Editors, and Collectors to close the cycle. It never closes silently, and auto-closes after 3 days of grace with reminders. [DEFAULT]
-- Closing starts the next cycle immediately.
+### 6.1 Calendar [DECIDED 0.9]
+There are **no billing cycles, no collection day and no closing**. The ledger is continuous. Time is read in the **calendar of the Space timezone**:
+- A **month** (1st to last day) is the unit of the main screen: the daily list, the "this month" figures and each person's cost (7.2).
+- Weeks (Monday to Sunday) and years are only used to group History (6.7).
 
-### 6.2 Closing
-1. Freezes the cycle's expenses and attendance.
-2. Computes every member's share, balance, and **overage**, plus the Fund, outstanding Advances, the cost status (red or green), and cost per person-day (7.5).
-3. Stores an immutable **snapshot** (the "weekly bill").
-4. Notifies each member with their personal breakdown and amount to top up.
+### 6.2 Running balance [DECIDED 0.9]
+A top-up is simply money collected to buy things. The app compares **everything collected** with **everything spent** since the last reset (6.3), in the order entries were recorded (R-FUND-1 to 3). If spending is above what was collected, the Space is **over** (red). Money left stays available and carries into the next month. An overage stays red until a top-up covers it. Month and week views only **filter what is shown**, they never reset anything.
 
-### 6.3 Locking and reopening
-Closed data is read-only. Corrections require the Owner to **reopen** the cycle while it is not `SETTLED`. Reopening voids the snapshot and dues, notifies everyone, and requires a new close.
+### 6.3 Reset balance [DECIDED 0.9]
+- **Owner only**, in Space settings, with a confirmation that names the Space and needs its name typed.
+- A reset has a `date` (today in the Space timezone), an optional `note` (up to 200 characters), and stores the figures at that moment (the Fund left, or the amount over).
+- From the reset `date`, the **Fund, Advances, every member's paid in and shares, and the status start again from zero**. Credits and debts before it are **forgiven** (normally credits stay, 7.3), and the confirmation says so.
+- Nothing is deleted. Older entries stay in History and the audit log (11) and become **read-only** (6.4).
+- A reset cannot be undone. A mistake is fixed by recording the missing top-ups or expenses afterwards.
+- All members are notified and cannot mute it (12).
 
-### 6.4 Late entries
-An expense or attendance change dated in a closed cycle is rejected with a prompt to date it today or ask the Owner to reopen.
+### 6.4 Edit window [DECIDED 0.9]
+- Anyone who may edit (3.3) can add, edit and delete expenses and attendance, and collectors can record top-ups, dated in the **current month or the previous month**, **not before the last reset `date`** and **not after today**. Anything else is rejected `period_locked` (or `date_in_future`) with a prompt to use a date inside the window.
+- Older data is read-only but always visible in History.
+- Every change recomputes the Fund, Advances and shares from the ledger (R-EXP-5).
 
 ### 6.5 Carry-over
-Nothing needs a special carry-over rule. Credits, unpaid amounts, Advances and the Fund all live in the running balances (7.3) and flow into the next request automatically.
+The running balance is the carry-over (6.2). Nothing else is needed.
 
-### 6.6 Daily view and filters [DECIDED 0.8]
-- The Space screen lists **every day of the open cycle up to today** with the day's total cost, including days with nothing recorded, so a forgotten day is easy to see. A day later in the cycle can be opened from a date picker.
-- A member can **filter the list by period** (this cycle, last 7 days, or a date range inside the open cycle) and **by who paid** (everyone or one member). The totals shown follow the filter. A filter only changes what is shown. It never changes balances, shares, the Fund or Advances.
-- From any day, an Owner or Editor can **add an expense for that day** in one tap (backdating inside the open cycle, 5.2).
+### 6.6 Daily view and filters [DECIDED 0.9]
+- The Space screen lists **every day of the current month up to today** with the day's total cost, including days with nothing recorded, so a forgotten day is easy to see. A date picker opens any day.
+- A member can **filter by period** (this month, last month, last 7 days, or chosen dates, which may reach older read-only months) and **by who paid** (everyone or one member). The totals follow the filter. A filter only changes what is shown, never balances, shares, the Fund or Advances.
+- From any day inside the edit window, an Owner or Editor can **add an expense for that day** in one tap (6.4).
 
-### 6.7 History and reports [DECIDED 0.8]
-History shows the cost of the **whole Space** (not one member) at three levels. Every member can read it (3.3).
-
-| Level | Grouping | Row shows |
-|---|---|---|
-| Weekly | One row per **billing cycle** (default 7 days, 6.1), open and closed | dates, total cost, total top-ups, expense count, and the status at close: red "over by" or green "left" (7.5). The open cycle shows live numbers. |
-| Monthly | Calendar months in the **Space timezone** | total cost, total top-ups, expense count |
-| Yearly | Calendar years in the Space timezone | total cost, total top-ups, expense count |
+### 6.7 History and reports [DECIDED 0.9]
+History shows the cost of the **whole Space** (not one member). Every member can read it (3.3).
+- **Filter:** a date range (presets: this month, last month, last 3 months, this year, or chosen dates) and a **Group by**: Weeks (Monday to Sunday), Months or Years, all in the Space timezone. A total for the range sits on top (total cost, total top-ups, expense count). Balance resets inside the range are shown as marked entries with their date and note.
+- **Rows:** total cost, total top-ups and expense count for each group.
 
 Rules
 - R-HIST-1: Cost is the sum of non-deleted expenses by their **expense date**. Top-ups are summed by their **top-up date**, both in the Space timezone. Deleted expenses are never counted.
-- R-HIST-2: A closed cycle row is read from its immutable snapshot (6.2), so it never changes unless the Owner reopens it (6.3).
-- R-HIST-3: Monthly and yearly rows are **totals only**. Per-member shares exist only per cycle (7.2), because a cycle can span two months and bulk groceries are eaten over several days. Opening a cycle row shows each member's share, paid in and balance from that cycle.
-- R-HIST-4: A cycle that spans two months is counted whole in its weekly row, and by expense date in the monthly rows, so a monthly total can differ from the sum of the cycles that touch it. This is expected.
-- R-HIST-5: Rows are newest first. Currency is the Space currency, whole units (7.9).
+- R-HIST-2: A week or month only partly inside the chosen range counts only the days inside it.
+- R-HIST-3: Rows are **totals only**, except a **month row opens that month's details**: each member's share, paid in and balance for the month (7.2).
+- R-HIST-4: A week that spans two months is one row in Weeks and is split by date in Months, so the groups always add up to the same range total.
+- R-HIST-5: Newest first. Currency is the Space currency, whole units (7.9). A range may cover at most 3 years.
 
 ---
 
@@ -207,19 +206,19 @@ Rules
 - A member is present from their join date through their leave date (inclusive).
 - Marking someone `ABSENT` removes them from tracking for that day: they are not charged for it.
 - Members set their own attendance. Editors and the Owner can set it for others (audited and notified).
-- Editable while the cycle is open.
-- `PD(m)` = number of days member `m` was `PRESENT` in the cycle. `PD_total` = sum over members.
+- Editable inside the edit window (6.4).
+- `PD(m)` = number of days member `m` was `PRESENT` in the month. `PD_total` = sum over members.
 
 ### 7.2 Allocating the actual cost
-Costs of type `SHARED` for the cycle are pooled:
+Costs of type `SHARED` for the **month** are pooled. Shares are worked out for each calendar month. A member's running balance (7.3) adds up the months since the last reset:
 
 ```
-X_shared = sum of all SHARED expenses in the cycle
+X_shared = sum of all SHARED expenses in the month
 share_shared(m) = X_shared x PD(m) / PD_total
 share(m) = share_shared(m) + that member's part of any SPECIFIC expenses
 ```
 
-Why person-days over the cycle total, not by purchase date: groceries are bought in bulk (rice on Monday is eaten all week), so charging by the day the receipt was dated would be wrong.
+Why person-days over the month total, not by purchase date: groceries are bought in bulk (rice on Monday is eaten all week), so charging by the day the receipt was dated would be wrong.
 
 All amounts are integers. After computing exact fractions, round down each share, then give the remaining units one by one to the members with the largest fractional remainders (ties broken by join date, then member id). Shares therefore **sum exactly to the cost**. If `PD_total = 0` (nobody present any day), split equally among active members.
 
@@ -229,8 +228,8 @@ All amounts are integers. After computing exact fractions, round down each share
 
 ### 7.3 Member balance
 ```
-paid_in(m)  = sum of top-ups recorded for m, minus any payouts made to m
-share(m)    = shares charged to m since they joined
+paid_in(m)  = sum of top-ups recorded for m since the last reset, minus any payouts made to m
+share(m)    = shares charged to m since the last reset (and since they joined)
 balance(m)  = paid_in(m) - share(m)
 ```
 Positive means a credit (kept in the Fund, not refunded). Negative means they owe.
@@ -260,8 +259,8 @@ State: `F` (Fund, always `>= 0`) and the list of Advances (each has a lender and
 **Cost status.** Shown on the home screen for the space and again on each member's own card.
 
 ```
-available = Fund at the start of the cycle + top-ups recorded in the cycle
-spent     = total cost of the cycle (shared + specific)
+available = all top-ups recorded since the last reset
+spent     = all costs since the last reset (shared + specific)
 over      = outstanding Advances (cost beyond the available money)
 ```
 
@@ -292,7 +291,7 @@ extra(m)   = a custom amount chosen by the collector (optional)
 The member sees this breakdown:
 
 ```
-Your cost this cycle   (days present x cost per person-day)
+Your cost so far       (your share of every month since the reset)
 - Paid in so far
 = Over by              (0 if you have a credit)
 + Extra top-up chosen by the collector
@@ -364,7 +363,7 @@ Money has to be exact in the ledger but practical in cash.
 - A **handover** (collector to collector, amount, date) is a recorded entry that moves holding between collectors. It does not change the Fund.
 - A collector's holding can show negative if they spent more than they collected (they are carrying others' cost, which is also what an Advance records). This is informational only.
 
-### 7.12 Top-up requests (mid-week) [DEFAULT]
+### 7.12 Top-up requests (any time) [DEFAULT]
 
 - A collector can send a **top-up request** to all or selected members at any time, with an amount and a message. This is a notification only.
 - Optional **low-fund alert** to collectors when `F` drops below a percentage of `B` (default 20%).
@@ -451,10 +450,11 @@ If every member has left, the space auto-archives and is purged after 90 days. [
 
 ### 10.5 Space settings screen [DECIDED 0.8]
 One place for everything about the Space itself, visible to every member, with actions shown by role (R-ROLE-3: the server enforces).
-- **Info:** name, currency, timezone, cycle length, collection day, member count, my role. Read-only for now.
+- **Info:** name, currency, timezone, member count, my role. Read-only for now.
 - **Members:** each active member with display name, role and a Collector mark. **No email or other personal data is shown to other members** (14). A former member shows as "former".
 - **Invite (Owner, Editor):** create a link or QR (8).
 - **Leave (any member):** per 9.1. The Owner must transfer ownership first, so the Owner sees the reason instead of a button that fails.
+- **Reset balance (Owner only):** per 6.3, with the figures that will be cleared shown first, a typed-name confirmation and an optional note.
 - **Delete (Owner only):** per 10.2. The screen first asks the server whether deletion is allowed and shows **every blocking reason** in plain words (open dues, outstanding Advances, Fund not zero, activity in the last 15 days). The destructive confirmation names the Space and needs the Owner to type its name.
 - Later, not in 0.8: rename, change roles and collectors, ownership transfer, archive (3.3, 3.2, 10.3, 10.2).
 
@@ -464,7 +464,7 @@ One place for everything about the Space itself, visible to every member, with a
 
 Every mutating action stores actor, timestamp, entity, action, and before/after values. Visible to all members in an activity feed.
 
-Audited: expenses, attendance, top-ups received, advances and repayments, payouts, handovers, manual due adjustments, role and collector changes, invites, joins/leaves, removal requests and votes, cycle close/reopen, ownership transfer, archive/delete/restore.
+Audited: expenses, attendance, top-ups received, advances and repayments, payouts, handovers, manual due adjustments, role and collector changes, invites, joins/leaves, removal requests and votes, balance reset, ownership transfer, archive/delete/restore.
 
 Rules: append-only (nobody can edit or delete entries, including the Owner). Deleting an expense is a soft delete shown as "deleted by X".
 
@@ -482,7 +482,7 @@ Push plus an in-app inbox. Users can mute per space, but **security-relevant eve
 | Role changed | The member + Owner | |
 | Removal requested | All non-target members, target gets a separate notice | Immediate, unmutable |
 | Removal approved / rejected / expired | All members | |
-| Cycle ending soon / ended | Owner, Editors, Collectors | Daily reminder until closed |
+| **Balance reset** | All members | Unmutable, shows the date, the figures and the note |
 | **Cost status turned red** | All members | Total cost, amount over, and who covered it |
 | **Top-up request** | Selected members | Sent by a collector, amount and message (7.12) |
 | **Top-up recorded** | The paying member | Can dispute within 48 hours |
@@ -504,7 +504,7 @@ The actor never receives a notification for their own action.
 - **Offline entry** [DECIDED]: clients keep a local cache and may queue entries offline. Each queued entry carries a client-generated UUID `id` that is the idempotency key, so retries never duplicate: the server replays the original result for the same `id` and body from the same user, and answers `409 conflict` otherwise.
 - **Local copy is a cache:** the server stays the authority. The cache is per user, wiped on logout and on account switch, and never holds tokens.
 - **Never lose a user's entry silently:** a queued entry stays visible as Waiting until the server accepts it. If the server refuses it for a reason a retry cannot fix it shows as Failed with the reason, and the user chooses Retry or Discard. Logging out with unsent entries warns first.
-- **Needs the server:** actions whose result is made by the server (invites, joining, balances, cycle close) are not queued. The app says they need internet.
+- **Needs the server:** actions whose result is made by the server (invites, joining, balances, reset) are not queued. The app says they need internet.
 Details: `features/offline/spec.md`.
 - **Concurrent edits:** optimistic concurrency with a version number per record. A stale edit is rejected with the latest data.
 - **Time:** store UTC, evaluate days in the **space timezone**.
@@ -527,9 +527,9 @@ Details: `features/offline/spec.md`.
 
 ## 15. Review List: Defaults I Added
 
-1. Cycle length configurable, default 7 days, 3-day auto-close grace (6.1).
+1. The month is the unit, no billing cycles, no collection day, no closing (6.1).
 2. Editors can edit others' expenses and attendance, with audit and notification (5.3).
-3. Cycle lock after close, Owner-only reopen (6.3).
+3. Edit window: current and previous month, never before the last reset (6.4).
 4. Invites expire in 24 hours, Owner and Editors can create them (8).
 5. Optional "approve new members" setting (8).
 6. Viewers can start and vote on removals (3.3).
@@ -547,13 +547,14 @@ Details: `features/offline/spec.md`.
 18. "I have paid" tap is a notice only (7.6).
 19. Collector's own due nets against their Advance (7.6).
 20. Holdings report and handover entries for multiple collectors (7.11).
-21. Mid-week top-up requests and low-fund alert at 20% of `B` (7.12).
+21. Top-up requests at any time and low-fund alert at 20% of `B` (7.12).
 22. Optional cash count, advance cap (7.13).
 23. A leaving member's credit stays in the Fund, optional offline payout (7.10).
 24. Space deletion needs a recorded payout or close-out of remaining credits (10.2).
 25. Daily list shows every day, filter by period and payer, quick add per day (6.6).
 26. Space settings screen: info, members without emails, invite, leave, delete with every blocking reason (10.5).
-27. History rows: cycles for weekly, calendar months and years in the Space timezone, totals only for month and year (6.7).
+27. History: date range filter with Group by weeks, months or years, month rows open details (6.7).
+28. Reset balance by the Owner starts the running balance from zero, forgives credits and debts, keeps history (6.3).
 
 ## 16. Open Questions
 
@@ -561,7 +562,7 @@ Details: `features/offline/spec.md`.
 2. (Resolved) Rounding: exact amounts, no rounding up (7.9).
 3. Should the app show an **amber** warning before the money runs out (for example at 90% spent)? Not requested yet.
 4. Should per-meal tracking (breakfast, lunch, dinner) exist later? v1 uses whole days.
-5. Share the weekly bill as an image or PDF to Viber, Telegram or Zalo?
+5. Share the monthly summary as an image or PDF to Viber, Telegram or Zalo?
 6. Show payout hints (KBZPay, Wave, MoMo) next to each collector?
 
 ---
@@ -581,7 +582,7 @@ Details: `features/offline/spec.md`.
 11. **Not-collector denied:** an Editor who is not a collector calls the record-top-up API and gets forbidden.
 12. **Collector management:** the Owner adds a second collector, transfers cash by recorded handover, then removes themself as collector. Removal is blocked if the holding is not zero and unhanded.
 13. **Edit by another member:** C edits A's expense. A is notified and the audit log shows before/after. `F` and Advances recompute from the full ledger.
-14. **Closed cycle edit:** adding an expense or attendance dated in a closed cycle is rejected.
+14. **Locked period edit:** adding an expense, top-up or attendance dated before last month, before the last reset, or in the future is rejected (`period_locked` or `date_in_future`).
 15. **New member:** joins mid-week, no deposit. They are charged only for days since joining, and their request is their overage like everyone else.
 16. **Leave mid-week:** shares are charged through the leave date inclusive. A positive balance stays in the Fund as credit. A negative balance becomes an open due. `n` drops for later rounds.
 17. **Removal vote, 4 members:** A requests removal of D (A counts as approval 1), B approves, D is removed immediately. D is excluded from later person-days but is still charged through the leave date. The target cannot vote.
@@ -591,14 +592,17 @@ Details: `features/offline/spec.md`.
 21. **Delete by non-owner:** an Editor calls the delete API directly and gets forbidden.
 22. **Offline duplicate:** the same queued entry retried twice creates one record.
 23. **Former member access:** a removed member cannot read new data via the API.
-24. **Daily list and filter:** the open cycle lists every day up to today with its total, empty days show 0. Filtering by payer B shows only B's expenses and totals, and the status card and balances do not change.
+24. **Daily list and filter:** the current month lists every day up to today with its total, empty days show 0. Filtering by payer B shows only B's expenses and totals, and the status card and balances do not change.
 25. **Settings, delete blocked:** the Owner opens Delete with an open Advance and activity today. The screen lists both reasons, the delete button stays off, and nothing is deleted. A non-Owner sees no Delete. The Owner sees no Leave button, only the reason to transfer ownership first.
-26. **History totals:** a closed cycle's weekly total equals its snapshot `spent`. A month's total equals the sum of its expenses by date, and a cycle that spans two months is counted whole in its weekly row (R-HIST-4). Deleting an expense in the open cycle lowers its row at once.
+26. **History totals:** with range 1 Nov to 14 Dec grouped by Months, the two month totals add up to the range total, and grouped by Weeks the week rows add up to the same total. A week spanning two months is one Weeks row and split by date in Months (R-HIST-4). Deleting an expense lowers its rows at once.
+27. **Running balance:** top-ups 100,000 and spending 120,000 in November, then 30,000 of spending in December with no new top-up. The status is red "Over by 50,000" in December, the same overage carried, and December alone shows 30,000 spent.
+28. **Reset:** the Owner resets with 20,000 left. The balance, paid in and shares start at zero, the 20,000 credit is forgiven (the confirmation said so), History still shows every earlier entry, and editing an entry dated before the reset is rejected `period_locked`.
 
 ---
 
 ## Change log
 
+- **0.9:** Removed billing cycles, collection day and closing (section 6 rewritten). Running balance since the last reset (6.2), Owner-only Reset balance (6.3), edit window of the current and previous month (6.4), calendar months for the main screen, History filtered by a date range with Group by weeks, months or years (6.7). Per-person shares are worked out per calendar month (7.2). Scenarios 14, 24, 26 changed and 27, 28 added.
 - **0.8:** Daily view and filters (6.6), History and reports by cycle, month and year (6.7, R-HIST-1 to 5), Space settings screen (10.5), scenarios 24 to 26.
 - **0.7:** Offline-first rules in section 13 (cache, queued entries, id as idempotency key, failed entries, logout warning). Currencies for Spaces are MMK and USD only.
 - **0.6:** Invite link form `zaywal://join/<token>` and preview-before-join rule in section 8.
