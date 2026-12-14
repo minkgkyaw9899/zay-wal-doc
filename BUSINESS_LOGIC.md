@@ -449,6 +449,15 @@ The Owner picks an active member who must accept. Roles swap (previous Owner bec
 ### 10.4 Dormant spaces
 If every member has left, the space auto-archives and is purged after 90 days. [DEFAULT]
 
+### 10.5 Space settings screen [DECIDED 0.8]
+One place for everything about the Space itself, visible to every member, with actions shown by role (R-ROLE-3: the server enforces).
+- **Info:** name, currency, timezone, cycle length, collection day, member count, my role. Read-only for now.
+- **Members:** each active member with display name, role and a Collector mark. **No email or other personal data is shown to other members** (14). A former member shows as "former".
+- **Invite (Owner, Editor):** create a link or QR (8).
+- **Leave (any member):** per 9.1. The Owner must transfer ownership first, so the Owner sees the reason instead of a button that fails.
+- **Delete (Owner only):** per 10.2. The screen first asks the server whether deletion is allowed and shows **every blocking reason** in plain words (open dues, outstanding Advances, Fund not zero, activity in the last 15 days). The destructive confirmation names the Space and needs the Owner to type its name.
+- Later, not in 0.8: rename, change roles and collectors, ownership transfer, archive (3.3, 3.2, 10.3, 10.2).
+
 ---
 
 ## 11. Audit Trail and History
@@ -543,7 +552,8 @@ Details: `features/offline/spec.md`.
 23. A leaving member's credit stays in the Fund, optional offline payout (7.10).
 24. Space deletion needs a recorded payout or close-out of remaining credits (10.2).
 25. Daily list shows every day, filter by period and payer, quick add per day (6.6).
-26. History rows: cycles for weekly, calendar months and years in the Space timezone, totals only for month and year (6.7).
+26. Space settings screen: info, members without emails, invite, leave, delete with every blocking reason (10.5).
+27. History rows: cycles for weekly, calendar months and years in the Space timezone, totals only for month and year (6.7).
 
 ## 16. Open Questions
 
@@ -582,13 +592,14 @@ Details: `features/offline/spec.md`.
 22. **Offline duplicate:** the same queued entry retried twice creates one record.
 23. **Former member access:** a removed member cannot read new data via the API.
 24. **Daily list and filter:** the open cycle lists every day up to today with its total, empty days show 0. Filtering by payer B shows only B's expenses and totals, and the status card and balances do not change.
-25. **History totals:** a closed cycle's weekly total equals its snapshot `spent`. A month's total equals the sum of its expenses by date, and a cycle that spans two months is counted whole in its weekly row (R-HIST-4). Deleting an expense in the open cycle lowers its row at once.
+25. **Settings, delete blocked:** the Owner opens Delete with an open Advance and activity today. The screen lists both reasons, the delete button stays off, and nothing is deleted. A non-Owner sees no Delete. The Owner sees no Leave button, only the reason to transfer ownership first.
+26. **History totals:** a closed cycle's weekly total equals its snapshot `spent`. A month's total equals the sum of its expenses by date, and a cycle that spans two months is counted whole in its weekly row (R-HIST-4). Deleting an expense in the open cycle lowers its row at once.
 
 ---
 
 ## Change log
 
-- **0.8:** Daily view and filters (6.6), History and reports by cycle, month and year (6.7, R-HIST-1 to 5), scenarios 24 and 25.
+- **0.8:** Daily view and filters (6.6), History and reports by cycle, month and year (6.7, R-HIST-1 to 5), Space settings screen (10.5), scenarios 24 to 26.
 - **0.7:** Offline-first rules in section 13 (cache, queued entries, id as idempotency key, failed entries, logout warning). Currencies for Spaces are MMK and USD only.
 - **0.6:** Invite link form `zaywal://join/<token>` and preview-before-join rule in section 8.
 - **0.5:** Email OTP (2-minute expiry) verifies the email at sign up and password reset. Login stays email + password.

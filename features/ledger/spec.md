@@ -94,16 +94,21 @@ Scenarios: L12 collector records 25,000 from B with an open Advance of 20,000: A
 ## Slice 2 (added 2026-12-14): top tabs, daily filter, quick add, history
 Rules: BUSINESS_LOGIC 6.6, 6.7 (R-HIST-1 to 5), 3.3, 5.2, 7.5. No change to money rules.
 
-**Space screen.** The cost status card stays on top. Under it, three top tabs:
+**Space screen.** The cost status card stays on top. Under it, four top tabs (a scrollable tab strip so labels never clip):
 1. **Daily spend:** one row per day with that day's total (empty days show 0 and "Nothing recorded"). Filter by period (this cycle, last 7 days, date range) and by payer. A `+` on each row adds an expense for that day (Owner and Editor). A date picker opens any day of the cycle.
 2. **Top-ups and people:** the fund (collected, record top-up for collectors), my breakdown, every member's cost (share), paid in and over or left, and the top-up list.
 3. **History:** a Weeks, Months, Years switch. Weeks rows are cycles and open a cycle detail. Month and year rows are totals only.
+4. **Settings:** Space info, members (name, role, Collector mark, no email), Invite members (Owner, Editor), Leave space, Delete space (Owner). Rules in BUSINESS_LOGIC 10.5. Rename, role and collector changes, ownership transfer and archive are later.
 
 | Endpoint | Who | Request | Success |
 |---|---|---|---|
 | `GET /v1/spaces/{spaceId}/days?from=YYYY-MM-DD&to=YYYY-MM-DD&payerId=` | member | none | `200 { items: [DayTotal], total }` one item per day from `from` to `to` (newest first, zeros included), `total` is the sum. `payerId` optional. Range at most 62 days and inside the open cycle, else `400 validation_failed`. |
 | `GET /v1/spaces/{spaceId}/history?period=cycle\|month\|year&cursor=` | member | none | `200 { items: [HistoryRow], nextCursor }` newest first, 20 per page |
 | `GET /v1/spaces/{spaceId}/cycles/{cycleId}` | member | none | `200 { cycle, status, members: [Member] }` for any cycle of the Space (closed ones come from the snapshot) |
+| `GET /v1/spaces/{spaceId}` | member | none | `200 { space }` (existing, now also `cycleLengthDays`, `collectionDay` 0 to 6 with 0 = Sunday) |
+| `GET /v1/spaces/{spaceId}/delete-check` | Owner | none | `200 { allowed, reasons: [code] }`, reasons from `open_dues`, `outstanding_advances`, `fund_not_zero`, `recent_activity` |
+| `POST /v1/spaces/{spaceId}/delete` | Owner | `{ confirmName }` | `200 {}` (starts the 30-day grace, 10.2). `422 delete_blocked` with `details.reasons`, `400 validation_failed` if `confirmName` is not the exact name |
+| `POST /v1/spaces/{spaceId}/leave` | member | `{}` | `200 {}`. The Owner gets `422 owner_must_transfer` |
 
 ```json
 HistoryRow = { "key": "cycle id | 2026-12 | 2026", "period": "cycle|month|year",
@@ -115,6 +120,7 @@ HistoryRow = { "key": "cycle id | 2026-12 | 2026", "period": "cycle|month|year",
 
 Errors: as above, plus `not_found` for an unknown `cycleId`. A former member gets `404`.
 
+Scenarios: L20 Settings shows info and members without emails. L21 Owner opens Delete with an open Advance and activity today: both reasons shown, nothing deleted, `delete` answers `422 delete_blocked` (17.25). L22 Editor sees no Delete (`forbidden` if called, 17.21). L23 the Owner has no Leave button and `leave` answers `owner_must_transfer`. L24 after Delete succeeds the Space leaves the list.
 Scenarios: L16 daily list shows empty days as 0 and a filter by payer changes day totals but not the status card (17.24). L17 quick add on yesterday's row opens the sheet with that date and saves to that day. L18 History weeks row of a closed cycle equals its snapshot, month totals equal the sum by expense date (17.25). L19 Viewer sees all three tabs but no `+` and no Record top-up.
 
 ## Flagged concerns
