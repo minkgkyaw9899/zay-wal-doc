@@ -78,6 +78,8 @@ Rules: BUSINESS_LOGIC 0.10 sections 3.3 (matrix), R-ROLE-5, 9.2, 9.2a, 10.2, 10.
 | `POST /v1/spaces/{id}/requests/{requestId}/reject` | voters | Cancels the request, except where only the Owner's rejection blocks (removal). |
 | `POST /v1/spaces/{id}/requests/{requestId}/cancel` | requester | Only while open. |
 
+Responses are wrapped like the rest of the API: `{ space }` for rename, `{ member }` for role, `{ request }` for create, approve, reject and cancel, `{ items }` for the lists.
+
 Request types
 - `removal`: needs `targetMemberId`. Starter: Owner or Editor. Voters: active members except the target. Done when approvals are more than half of voters (requester counts as one). An Owner rejection cancels it (unless the Owner is the target). Expires in 48 hours.
 - `delete_space`: Starter: Owner, needs `confirmName` (exact). Server runs `delete-check` first: `409 delete_blocked` with `details.reasons`. Voters: every other active member, all must approve. Expires in 7 days. With no other member it completes at once.
