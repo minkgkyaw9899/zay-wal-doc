@@ -443,7 +443,7 @@ Settings has a **Requests** list. Every member sees the open requests that need 
 Only the **Space Owner** may request deletion, and **every other active member must approve** it. Deleting needs all of:
 1. **Nothing unsettled:** no open dues, no outstanding Advances, and every member's remaining credit has been **paid out or explicitly closed out** by the Owner (recorded, all members notified), so the Fund is 0.
 2. **No member activity in the last 15 days.** Activity means any create/edit/delete of an expense, attendance, top-up record, vote, or payout. Merely opening the app does not count. Opening, approving or rejecting this request does not count as activity.
-3. **Approval by all other active members** within **7 days**. The Owner types the Space name to start the request. One rejection or expiry cancels it and the Space stays. The Owner may cancel it.
+3. **Approval by all other active members** within **7 days**. The Owner confirms in a dialog that names the Space (no typing needed) to start the request. One rejection or expiry cancels it and the Space stays. The Owner may cancel it.
 
 The conditions in 1 and 2 are checked when the request is made and again when the last approval arrives. If either fails then, the request is cancelled with the exact reason. A space with only the Owner needs no approvals.
 
@@ -470,7 +470,7 @@ One place for everything about the Space itself, visible to every member, with a
 - **Leave (any member):** per 9.1. The Owner must transfer ownership first, so the Owner sees the reason instead of a button that fails.
 - **Transfer ownership (Owner):** per 10.3.
 - **Reset balance (Owner only):** per 6.3, with the figures that will be cleared shown first, a typed-name confirmation and an optional note.
-- **Delete (Owner only):** per 10.2. The screen first asks the server whether deletion is allowed and shows **every blocking reason** in plain words (open dues, outstanding Advances, Fund not zero, activity in the last 15 days). Only when none apply, the Owner types the Space name and **sends a deletion request** that all members approve in Requests. The Space is not deleted until the last approval.
+- **Delete (Owner only):** per 10.2. The screen first asks the server whether deletion is allowed and shows **every blocking reason** in plain words (open dues, outstanding Advances, Fund not zero, activity in the last 15 days). Only when none apply, the Owner taps Delete and confirms in a dialog that names the Space, which **sends a deletion request** that all members approve in Requests. The Space is not deleted until the last approval.
 - Later: collector changes, archive (3.2, 10.2).
 
 ---

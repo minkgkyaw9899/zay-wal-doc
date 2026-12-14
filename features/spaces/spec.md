@@ -82,7 +82,7 @@ Responses are wrapped like the rest of the API: `{ space }` for rename, `{ membe
 
 Request types
 - `removal`: needs `targetMemberId`. Starter: Owner or Editor. Voters: active members except the target. Done when approvals are more than half of voters (requester counts as one). An Owner rejection cancels it (unless the Owner is the target). Expires in 48 hours.
-- `delete_space`: Starter: Owner, needs `confirmName` (exact). Server runs `delete-check` first: `409 delete_blocked` with `details.reasons`. Voters: every other active member, all must approve. Expires in 7 days. With no other member it completes at once.
+- `delete_space`: Starter: Owner. The client sends `confirmName` with the stored Space name after a confirmation dialog (the user does not type it). Server runs `delete-check` first: `409 delete_blocked` with `details.reasons`. Voters: every other active member, all must approve. Expires in 7 days. With no other member it completes at once.
 - `ownership_transfer`: needs `targetMemberId` (an active member). Starter: Owner. Only the target votes and must approve. Expires in 7 days. On approval roles swap (old Owner becomes Editor).
 
 ```json
