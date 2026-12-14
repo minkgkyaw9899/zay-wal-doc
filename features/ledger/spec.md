@@ -91,6 +91,32 @@ Day   = { "date": "YYYY-MM-DD", "total": 90000, "presentCount": 3, "perPerson": 
 
 Scenarios: L12 collector records 25,000 from B with an open Advance of 20,000: Advance repaid, 5,000 to the Fund, B's `paidIn` +25,000 (17.9). L13 an Editor who is not a collector records a top-up: `forbidden` (17.11). L14 D marked absent on one day: that day's `perPerson` rises, D's cycle share drops, the shares still sum to the cost (17.2). L15 Viewer toggles attendance: `forbidden`.
 
+## Slice 2 (added 2026-12-14): top tabs, daily filter, quick add, history
+Rules: BUSINESS_LOGIC 6.6, 6.7 (R-HIST-1 to 5), 3.3, 5.2, 7.5. No change to money rules.
+
+**Space screen.** The cost status card stays on top. Under it, three top tabs:
+1. **Daily spend:** one row per day with that day's total (empty days show 0 and "Nothing recorded"). Filter by period (this cycle, last 7 days, date range) and by payer. A `+` on each row adds an expense for that day (Owner and Editor). A date picker opens any day of the cycle.
+2. **Top-ups and people:** the fund (collected, record top-up for collectors), my breakdown, every member's cost (share), paid in and over or left, and the top-up list.
+3. **History:** a Weeks, Months, Years switch. Weeks rows are cycles and open a cycle detail. Month and year rows are totals only.
+
+| Endpoint | Who | Request | Success |
+|---|---|---|---|
+| `GET /v1/spaces/{spaceId}/days?from=YYYY-MM-DD&to=YYYY-MM-DD&payerId=` | member | none | `200 { items: [DayTotal], total }` one item per day from `from` to `to` (newest first, zeros included), `total` is the sum. `payerId` optional. Range at most 62 days and inside the open cycle, else `400 validation_failed`. |
+| `GET /v1/spaces/{spaceId}/history?period=cycle\|month\|year&cursor=` | member | none | `200 { items: [HistoryRow], nextCursor }` newest first, 20 per page |
+| `GET /v1/spaces/{spaceId}/cycles/{cycleId}` | member | none | `200 { cycle, status, members: [Member] }` for any cycle of the Space (closed ones come from the snapshot) |
+
+```json
+HistoryRow = { "key": "cycle id | 2026-12 | 2026", "period": "cycle|month|year",
+               "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD",
+               "spent": 120000, "topUps": 100000, "expenseCount": 14,
+               "state": "open|closed|settled", "over": 20000, "left": 0 }
+```
+`state`, `over` and `left` appear only on `period=cycle` rows. `startDate` and `endDate` bound the month or year for the other periods. The existing `GET cycle` keeps its `days` for the status card.
+
+Errors: as above, plus `not_found` for an unknown `cycleId`. A former member gets `404`.
+
+Scenarios: L16 daily list shows empty days as 0 and a filter by payer changes day totals but not the status card (17.24). L17 quick add on yesterday's row opens the sheet with that date and saves to that day. L18 History weeks row of a closed cycle equals its snapshot, month totals equal the sum by expense date (17.25). L19 Viewer sees all three tabs but no `+` and no Record top-up.
+
 ## Flagged concerns
 - **Money correctness:** shares, Fund and Advances are server only. A client preview that disagrees with the server is a client bug. Human review for all money code.
 - **Personal data:** expenses and member totals are financial data tied to individuals. Check with Legal or the Data Protection lead before sharing real household data outside the team (including to an AI tool). Logs and crash reports carry no names or amounts.

@@ -1,6 +1,6 @@
 # ZayWal: Business Logic Specification
 
-Version: 0.7 (draft) | Status: For review | Audience: iOS, Android, Backend
+Version: 0.8 (draft) | Status: For review | Audience: iOS, Android, Backend
 
 Development process for all platforms: see `SDLC.md` in this folder. Changes to a business rule must update this file and its change log in the same PR as the spec.
 
@@ -73,7 +73,7 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 
 | Action | Owner | Editor | Viewer |
 |---|:-:|:-:|:-:|
-| View expenses, attendance, balances, history | Yes | Yes | Yes |
+| View expenses, attendance, balances, history and reports (6.7) | Yes | Yes | Yes |
 | Add expense | Yes | Yes | No |
 | Edit / delete **own** expense | Yes | Yes | No |
 | Edit / delete **others'** expense | Yes | Yes [DEFAULT, see 5.3] | No |
@@ -170,6 +170,27 @@ An expense or attendance change dated in a closed cycle is rejected with a promp
 
 ### 6.5 Carry-over
 Nothing needs a special carry-over rule. Credits, unpaid amounts, Advances and the Fund all live in the running balances (7.3) and flow into the next request automatically.
+
+### 6.6 Daily view and filters [DECIDED 0.8]
+- The Space screen lists **every day of the open cycle up to today** with the day's total cost, including days with nothing recorded, so a forgotten day is easy to see. A day later in the cycle can be opened from a date picker.
+- A member can **filter the list by period** (this cycle, last 7 days, or a date range inside the open cycle) and **by who paid** (everyone or one member). The totals shown follow the filter. A filter only changes what is shown. It never changes balances, shares, the Fund or Advances.
+- From any day, an Owner or Editor can **add an expense for that day** in one tap (backdating inside the open cycle, 5.2).
+
+### 6.7 History and reports [DECIDED 0.8]
+History shows the cost of the **whole Space** (not one member) at three levels. Every member can read it (3.3).
+
+| Level | Grouping | Row shows |
+|---|---|---|
+| Weekly | One row per **billing cycle** (default 7 days, 6.1), open and closed | dates, total cost, total top-ups, expense count, and the status at close: red "over by" or green "left" (7.5). The open cycle shows live numbers. |
+| Monthly | Calendar months in the **Space timezone** | total cost, total top-ups, expense count |
+| Yearly | Calendar years in the Space timezone | total cost, total top-ups, expense count |
+
+Rules
+- R-HIST-1: Cost is the sum of non-deleted expenses by their **expense date**. Top-ups are summed by their **top-up date**, both in the Space timezone. Deleted expenses are never counted.
+- R-HIST-2: A closed cycle row is read from its immutable snapshot (6.2), so it never changes unless the Owner reopens it (6.3).
+- R-HIST-3: Monthly and yearly rows are **totals only**. Per-member shares exist only per cycle (7.2), because a cycle can span two months and bulk groceries are eaten over several days. Opening a cycle row shows each member's share, paid in and balance from that cycle.
+- R-HIST-4: A cycle that spans two months is counted whole in its weekly row, and by expense date in the monthly rows, so a monthly total can differ from the sum of the cycles that touch it. This is expected.
+- R-HIST-5: Rows are newest first. Currency is the Space currency, whole units (7.9).
 
 ---
 
@@ -521,6 +542,8 @@ Details: `features/offline/spec.md`.
 22. Optional cash count, advance cap (7.13).
 23. A leaving member's credit stays in the Fund, optional offline payout (7.10).
 24. Space deletion needs a recorded payout or close-out of remaining credits (10.2).
+25. Daily list shows every day, filter by period and payer, quick add per day (6.6).
+26. History rows: cycles for weekly, calendar months and years in the Space timezone, totals only for month and year (6.7).
 
 ## 16. Open Questions
 
@@ -558,11 +581,14 @@ Details: `features/offline/spec.md`.
 21. **Delete by non-owner:** an Editor calls the delete API directly and gets forbidden.
 22. **Offline duplicate:** the same queued entry retried twice creates one record.
 23. **Former member access:** a removed member cannot read new data via the API.
+24. **Daily list and filter:** the open cycle lists every day up to today with its total, empty days show 0. Filtering by payer B shows only B's expenses and totals, and the status card and balances do not change.
+25. **History totals:** a closed cycle's weekly total equals its snapshot `spent`. A month's total equals the sum of its expenses by date, and a cycle that spans two months is counted whole in its weekly row (R-HIST-4). Deleting an expense in the open cycle lowers its row at once.
 
 ---
 
 ## Change log
 
+- **0.8:** Daily view and filters (6.6), History and reports by cycle, month and year (6.7, R-HIST-1 to 5), scenarios 24 and 25.
 - **0.7:** Offline-first rules in section 13 (cache, queued entries, id as idempotency key, failed entries, logout warning). Currencies for Spaces are MMK and USD only.
 - **0.6:** Invite link form `zaywal://join/<token>` and preview-before-join rule in section 8.
 - **0.5:** Email OTP (2-minute expiry) verifies the email at sign up and password reset. Login stays email + password.
