@@ -418,6 +418,8 @@ The **Owner or an Editor** can start a removal request against any other member,
 ### 9.2a Requests screen [DECIDED 0.10]
 Settings has a **Requests** list. Every member sees the open requests that need their vote or that they started: removal (9.2), space deletion (10.2) and ownership transfer (10.3). Each shows who asked, the target, what it is about, approvals so far against needed, time left, and the member's own vote. A member votes Approve or Reject, once, and can change an Approve to Reject until it completes. The requester can cancel. Finished requests (approved, rejected, expired, cancelled) stay visible for 30 days. A new open request notifies all voters (12) and cannot be muted.
 
+**Only member [DECIDED 0.10]:** in a space with one active member, nobody else can vote, so no request needs approval and the action completes at once (for example the Owner deleting the space). The other checks still apply (10.2). Removal and ownership transfer need a second member, so they do not apply.
+
 ### 9.3 Former member accounting [DECIDED]
 - A former member is charged shares through the **leave date, inclusive**, and nothing after.
 - Their balance at the leave date is frozen and handled by 7.10 (owes, or credit stays).
