@@ -2,6 +2,33 @@
 
 Rules: BUSINESS_LOGIC 3.3 (permissions), 5.2 (expenses), 5.3, 6 (cycle), 7.2 (shares), 7.4 (Fund and Advances), 7.5 (status), 7.9 (exact amounts), 11 (audit), 13. No business rule changes.
 
+## Current contract (BUSINESS_LOGIC 0.10): read this first
+This file grew in layers. Slices 1 to 2 below were written for weekly billing cycles, which were **removed** (BUSINESS_LOGIC 0.9). Where a slice section and this section disagree, **this section and "Slice 3" win**. Slice 4 (members, roles, requests) is in `features/spaces/spec.md`.
+
+**Removed:** `GET .../cycle`, `GET .../cycles/{cycleId}`, `history?period=`, the `cycle` object in every write reply, `POST .../delete` (deletion is now a request), the errors `cycle_closed` and `date_out_of_cycle`, and `cycleLengthDays` and `collectionDay` on the Space.
+
+**Current endpoints** (all under `/v1/spaces/{spaceId}`, caller must be an active member, reads `GET`, writes `POST`)
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `GET summary?month=YYYY-MM` | member | `{ period, status, month, me, days, lastReset }`. Only the current and previous month. |
+| `GET members?month=YYYY-MM` | member | Any past month. Member has `share`, `paidIn`, `balance` since the last reset and `monthShare`. |
+| `GET expenses?date=` | member | One day, oldest first. |
+| `POST expenses`, `expenses/{id}/update`, `.../delete`, `.../restore` | Owner, Editor | Reply `{ expense, summary }`. Idempotent create by client `id`. |
+| `GET topups`, `POST topups` | member, collector | List since the last reset. Reply `{ topUp, summary }`. |
+| `GET days/{date}`, `POST days/{date}/attendance` | member, Owner/Editor | Reply `{ day, summary }`. |
+| `GET days?from&to&payerId` | member | At most 62 days, any age, newest first. |
+| `GET history?from&to&group=week\|month\|year&cursor` | member | `{ items, nextCursor, total, resets }`. |
+| `POST reset` | Owner | `{ confirmName, note? }` returns `{ summary }`. |
+
+Plus, from `features/spaces/spec.md` Slice 4: `rename`, `members/{id}/role`, `requests` (create, list, approve, reject, cancel), `GET /v1/requests/open-count`, `delete-check`, `leave`.
+
+**Changed shapes:** every write reply carries `summary` where it carried `cycle`. `ExpenseResult = { expense, summary }`, `TopUpResult = { topUp, summary }`, `AttendanceResult = { day, summary }`.
+
+**Errors:** `period_locked` 422 (date before last month or before the last reset), `date_in_future` 422, plus the existing `version_conflict`, `collector_required`, `forbidden`, `not_found`, `validation_failed`.
+
+**Open items:** only the current and previous month can be asked for in `summary`, and edits are limited to the same window (6.4).
+
 ## Behaviour
 - **Cycle:** one open cycle per Space (6.1). The client shows it, it never creates or closes it in this slice. The server creates the first cycle with the Space (start = creation date in the Space timezone).
 - **Cost status (7.5):** `available = fundAtStart + topUps`, `spent`, `over = outstanding Advances`. Over: red, icon, "Over by N". Within: green, icon, "N left". Equal is green with 0 left. All numbers come from the server.
