@@ -27,7 +27,7 @@ All endpoints need `Authorization: Bearer <accessToken>` and use the envelope in
 | `POST /v1/invites/accept` | signed in | `{ token }` | `200 { space, alreadyMember }` |
 
 ```json
-Space  = { "id": "uuid", "name": "Our House", "currency": "MMK", "timezone": "Asia/Yangon", "role": "owner|editor|viewer", "memberCount": 3, "createdAt": "RFC 3339" }
+Space  = { "id": "uuid", "name": "Our House", "currency": "MMK", "timezone": "Asia/Yangon", "role": "owner|editor|viewer", "memberCount": 3, "joinedAt": "RFC 3339", "createdAt": "RFC 3339" }
 Invite = { "id": "uuid", "token": "43 chars base64url", "link": "zaywal://join/<token>", "expiresAt": "RFC 3339", "maxUses": null }
 ```
 
@@ -111,3 +111,6 @@ Scenarios: BUSINESS_LOGIC 17.29 to 17.33.
 
 ## Out of scope
 Expenses, attendance, cycles, member list and role changes, "approve new members" (8.5), join notifications (8.6, phase 12), leaving and removal, Space settings, Universal Links, invite revoke UI on clients.
+
+## Space list order (added 2026-12-14)
+The Space object also carries `joinedAt`: when the caller became an active member (for the Owner, the creation time). `GET /v1/spaces` returns all of the caller's Spaces and the client sorts them: Latest joined (default), Oldest joined, or Name A to Z, by `joinedAt` and falling back to `createdAt`. The server may return them in any order but should default to newest `joinedAt` first. A rejoin after removal is a new membership, so `joinedAt` is the new join time.

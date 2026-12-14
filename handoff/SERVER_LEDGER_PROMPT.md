@@ -30,6 +30,7 @@ DECISIONS ALREADY MADE (do not ask again)
   - ownership_transfer: started by the Owner, the target must be an active member and is the only voter. Expires in 7 days. On approval roles swap (old Owner becomes Editor).
   - Removal of the Owner by vote: ownership auto-transfers to the longest-tenured active Editor (9.4). Requests involving a removed member end as cancelled.
   - A voter can change Approve to Reject until the request completes, never the other way. Same vote twice: 409 `already_voted`. Finished requests stay visible for 30 days. The server computes `approvals`, `needed`, `myVote`, `canVote`, `canCancel`. The client never decides an outcome.
+- Space list: the Space object also returns `joinedAt` (when the caller became an active member, a rejoin is a new time) next to `createdAt`. `GET /v1/spaces` should default to newest `joinedAt` first. The client sorts by it (Latest joined, Oldest joined, Name).
 - Former members: shares are charged through the leave date inclusive (9.3). A removed member loses access (404 not_found).
 
 BUILD, IN ORDER (small PRs, one per step, conventional commits, branch from develop)
