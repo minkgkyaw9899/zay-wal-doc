@@ -1,23 +1,36 @@
 # Mobile guide: integrate the Ledger, Space management and Requests API (iOS and Android)
 
-Written 2026-12-14 for the server plan `ZayWalServer/docs/plans/ledger.md` (approved), built from this docs repo at commit `e4e5555`. Audience: whoever replaces `FakeLedgerRepository` and `FakeMembershipRepository` in `ZayWalIOS` and `ZayWalAndroid`. Contract sources, in order of authority: `api/CONVENTIONS.md`, `features/ledger/spec.md` ("Current contract" and "Slice 3" win over the older slices), `features/spaces/spec.md` ("Slice 4"), `BUSINESS_LOGIC.md` 0.10, this file. Setup, envelope, CA trust, token refresh and the Bearer interceptor are in `MOBILE_AUTH_API_INTEGRATION.md` and `MOBILE_SPACES_API_INTEGRATION.md`. They are not repeated here, read them first.
+Written 2026-12-14 for the server plan `ZayWalServer/docs/plans/ledger.md` (approved), built from this docs repo at commit `e4e5555`. Audience: whoever replaces `FakeLedgerRepository` and `FakeMembershipRepository` in `ZayWalIOS` and `ZayWalAndroid`. Contract sources, in order of authority: `api/CONVENTIONS.md`, `features/ledger/spec.md` ("Contract changes of 2026-12-14" first, then "Current contract" and "Slice 3"), `features/ledger/activity.md`, `features/spaces/spec.md` ("Slice 4"), `BUSINESS_LOGIC.md` 0.11 and 0.10, this file. Setup, envelope, CA trust, token refresh and the Bearer interceptor are in `MOBILE_AUTH_API_INTEGRATION.md` and `MOBILE_SPACES_API_INTEGRATION.md`. They are not repeated here, read them first.
 
 ## 0. Status: read this before coding
 
-**Nothing in this guide is live yet.** Only the database schema exists on the server. Each endpoint group below ships as its own server PR. Do not point a build at an endpoint until its row says "live". The server developer updates the Status column when a step is merged and verified.
+**Steps 3 and 3b are built and verified on the server, on the branch `feat/ledger-writes`. They are live on the dev server only after the server owner merges that PR** (the server developer tells you). Steps 4 to 8 are not built. Do not point a build at an endpoint until its row says "live". Base URL and CA trust are in `MOBILE_AUTH_API_INTEGRATION.md`.
 
 | Step | Endpoints | Status |
 |---|---|---|
-| 1 | Schema only, no endpoints | built, awaiting merge |
-| 2 | Ledger engine (no endpoints) | not started |
-| 3 | Write: `expenses` (create, update, delete, restore), `topups`, `days/{date}/attendance` | not started |
+| 1 | Schema only, no endpoints | merged |
+| 2 | Ledger engine (no endpoints) | built, PR open |
+| 3 | Write: `expenses` (create, update, delete, restore), `topups`, `days/{date}/attendance` | **built, verified, awaiting merge** |
+| 3b | `GET activity` (Space activity log) | **built, verified, awaiting merge** |
 | 4 | Read: `summary`, `members`, `expenses?date`, `topups`, `days/{date}`, `days`, `history` | not started |
 | 5 | `reset` | not started |
 | 6 | `GET space` (no cycle fields), `rename`, `members/{id}/role`, `delete-check`, `leave` | not started |
-| 7 | `requests` (create, list, approve, reject, cancel), `GET /v1/requests/open-count` | not started |
+| 7 | `requests` (create, list, approve, reject, cancel), `GET /v1/requests/open-count`. Editor delete becomes a request here | not started |
 | 8 | Notification hooks only. No push in this phase | not started |
 
-Integration order that works with the steps above: read endpoints first (4), then writes (3), then Space management (6), then reset (5), then requests (7). Steps 3 and 4 may merge in either order, check the table.
+Until step 4 ships there is no `GET` for the ledger, so the only way to show data is the `summary` that every write returns. Build the writes and the activity screen first, then the reads as they go live.
+
+### 0.1 Owner decisions of 2026-12-14 that change this guide (BUSINESS_LOGIC 0.11)
+1. **Three roles: Owner, Editor, Reader** (API `viewer`). **No collector.** Remove every collector UI and do not read `isCollector` (it is no longer sent).
+2. **Top-up: Owner only.** Editor and Reader get `403 forbidden`. Show the action to the Owner only.
+3. **Owner can do anything without approval.** Editors add, edit, set anyone's attendance and pay on someone's behalf (`payerId`). A `FUND` expense can be paid by any active member.
+4. **Delete and restore an expense: Owner only for now** (`403 forbidden` otherwise, show the button to the Owner only). An Editor's delete will need approval from another Editor or the Owner (step 7). Build that as a request later.
+5. **Over is red:** `status.over > 0` is red. Fix the display if it differs.
+6. **Activity log:** a new tab before Settings, one screen per Space, readable by every member (section 5.10).
+7. **Client ids are unique per Space** (section 5.2).
+8. **Rate limit on writes:** `429 rate_limited` with `Retry-After`. The default budget is 120 writes per user and 300 per Space per minute.
+
+Integration order that works: writes (3) with the activity screen (3b), then reads (4), then Space management (6), then reset (5), then requests (7).
 
 ## 1. What changed from the cycle-era contract
 
@@ -48,10 +61,11 @@ Time is the calendar **month** in the **Space timezone**. Weeks (Monday to Sunda
 | `GET members?month=YYYY-MM` | member | `200 { items: [Member] }` (any past month) |
 | `GET expenses?date=YYYY-MM-DD` | member | `200 { items: [Expense] }` one day, oldest first |
 | `POST expenses` | Owner, Editor | `201 { expense, summary }`, replay `200` |
+| `GET activity?limit&cursor` | member (Reader too) | `200 { items: [ActivityItem], nextCursor }` (section 5.10) |
 | `POST expenses/{id}/update` | Owner, Editor | `200 { expense, summary }` |
-| `POST expenses/{id}/delete` and `/restore` | Owner, Editor | `200 { expense, summary }` |
+| `POST expenses/{id}/delete` and `/restore` | **Owner only** (Editor via request, step 7) | `200 { expense, summary }` |
 | `GET topups` | member | `200 { items: [TopUp] }` since the last reset, newest first |
-| `POST topups` | collector only | `201 { topUp, summary }`, replay `200` |
+| `POST topups` | **Owner only** | `201 { topUp, summary }`, replay `200` |
 | `GET days/{date}` | member | `200 { day }` |
 | `POST days/{date}/attendance` | Owner, Editor | `200 { day, summary }` |
 | `GET days?from&to&payerId` | member | `200 { items: [DayTotal], total }` at most 62 days, newest first, zeros included |
@@ -86,22 +100,21 @@ POST reset        { "confirmName": "Our House", "note": "New year" }
 |---|---|---|---|
 | 400 | `validation_failed` | Amount not a positive integer, note over 200, bad date, bad `month`, unknown `fundingSource`, range over 62 days or 3 years, `confirmName` not the exact Space name. `details.fields` maps field to `required` or `invalid` | Show the field message |
 | 401 | `token_expired` / `token_invalid` | As in the Spaces guide | Refresh once and retry once / sign out |
-| 403 | `forbidden` | Viewer writes, non-collector top-up, non-Owner reset or rename, raising your own role, non-Owner delete check | Hide the action |
+| 403 | `forbidden` | Reader writes, Editor top-up, Editor delete or restore, non-Owner reset or rename, raising your own role, non-Owner delete check | Hide the action |
 | 403 | `owner_role_locked` | Any role change to or from `owner`, or the Owner changing their own role | Show a plain message |
 | 403 | `not_a_voter` | Voting on a request you are not a voter of | Hide the vote buttons (use `canVote`) |
 | 404 | `not_found` | Space, expense or request not visible to you | Drop it from the cache |
 | 404 | `member_not_found` | Unknown or inactive member in a body or path | Refresh the member list |
 | 409 | `version_conflict` | Stale `version`. `details.current` holds the latest Expense | Show it, ask the user to retry on top of it |
-| 409 | `conflict` | A client `id` reused with a different body, or by another user | New `id`, never retry the same one |
+| 409 | `conflict` | A client `id` reused in the **same Space** with a different body or by another user, or a replay after the expense was edited | New `id`, never retry the same one |
 | 409 | `request_exists` | An open removal for that target, or an open delete or transfer, already exists | Open the existing request |
 | 409 | `request_closed` | Vote or cancel on a finished request | Refresh the request |
 | 409 | `already_voted` | Same vote twice | Refresh the request |
 | 409 | `delete_blocked` | Delete request refused. `details.reasons` from `open_dues`, `outstanding_advances`, `fund_not_zero`, `recent_activity` | Show every reason |
 | 422 | `period_locked` | Date is before last month, or before the last reset | Ask for a date inside `summary.period.editableFrom` and today |
 | 422 | `date_in_future` | Date after today in the Space timezone | Same |
-| 422 | `collector_required` | `FUND` expense whose payer is not a collector | Pick a collector or switch to `PERSONAL` |
 | 422 | `owner_must_transfer` | Owner calls `leave` | Offer ownership transfer |
-| 429 | `rate_limited` | `details.retryAfter` | Disable the action |
+| 429 | `rate_limited` | `details.retryAfter` seconds, also the `Retry-After` header | Disable the action, keep the queued item and retry after the delay |
 | 503 | `unavailable` | Postgres or Valkey down, the server never skips a check | Keep state, safe to retry |
 
 `not_found`, `forbidden` and `period_locked` are different on purpose: hide actions the role cannot do, and block dates the window forbids before the call (`editableFrom` and "not after today" tell you).
@@ -112,7 +125,7 @@ POST reset        { "confirmName": "Our House", "note": "New year" }
 Every write reply carries a fresh `summary`. Replace the cached summary with it, do not patch it locally. `status.over` and `status.left` are never both above 0. Red when `over > 0`, green otherwise (equal is green with "0 left"), always icon plus words. `me` and every member's `share`, `paidIn`, `balance` are **since the last reset**. `monthShare` and `me.monthCost` are **this month only**. `lastReset` is null if never reset.
 
 ### 5.2 Idempotent creates (expenses, top-ups, requests)
-Generate the UUID v4 `id` when the user taps Save and keep it with the queued item (`features/offline/spec.md`). First time `201`. A retry after a lost reply gets `200` with the original: treat both as success. On timeout, `5xx`, `503` or `429` retry with the **same id and body**. `409 conflict` means mark Failed with Retry (new id) and Discard. Never reuse an `id` after editing the body.
+The `id` is unique **per Space**, so the same id in another Space is a different expense. Generate the UUID v4 `id` when the user taps Save and keep it with the queued item (`features/offline/spec.md`). First time `201`. A retry after a lost reply gets `200` with the original: treat both as success. On timeout, `5xx`, `503` or `429` retry with the **same id and body**. `409 conflict` means mark Failed with Retry (new id) and Discard. A retry that arrives after someone else edited that expense also answers `409 conflict`: refresh the Space and drop the queued item if the expense is already there. Never reuse an `id` after editing the body.
 
 ### 5.3 Edit window (6.4)
 A day accepts add, edit, delete, restore, attendance and top-ups only if it is on or after `summary.period.editableFrom` and not after today. Hide quick add, "Open a day" and edit actions outside it, and still handle `period_locked` and `date_in_future` from the server (the clock can differ). Older days are read-only but always visible in Daily spend and History.
@@ -127,7 +140,7 @@ The server replays the Fund and Advances in the order entries were **recorded**,
 - Owner changes any other member between `editor` and `viewer` with no approval.
 - A member may lower **their own** role (`editor` to `viewer`) with no approval, never raise it.
 - Nobody is set to `owner` by this endpoint. The Owner can never lower their own role (`owner_role_locked`). Only an accepted ownership transfer moves the Owner role.
-- Collector rights are separate from roles. Read `isCollector` from `members`.
+- There is no collector. Top-ups are the Owner's. Do not show a collector mark.
 
 ### 5.7 Requests
 Types: `removal`, `delete_space`, `ownership_transfer`. Rules are in `features/spaces/spec.md` Slice 4 and BUSINESS_LOGIC 9.2, 9.2a, 10.2, 10.3.
@@ -147,9 +160,29 @@ Types: `removal`, `delete_space`, `ownership_transfer`. Rules are in `features/s
 ### 5.9 Reset
 Owner only. Show what will be cleared (status and `lastReset`), say credits and debts are forgiven and it cannot be undone, require the typed Space name and an optional note. After success replace `summary`. Entries before the reset become read-only and the edit window starts at the reset date if later than last month.
 
+### 5.10 Activity log (3b)
+One screen per Space, a tab placed before Settings, readable by every member including a Reader, nobody edits it.
+`GET /v1/spaces/{spaceId}/activity?limit=30&cursor=`. `limit` is 1 to 50 (default 30). Send `nextCursor` back as `cursor` exactly as given, never build one. Reply:
+```json
+{ "items": [ { "id": "uuid", "actor": { "id": "uuid", "displayName": "Aye" }, "action": "expense.delete", "at": "2026-12-14T10:00:00Z" } ], "nextCursor": "opaque or null" }
+```
+- Newest first. `items` is never null. `nextCursor` null means the last page. Page when the user scrolls near the end. Pull to refresh reloads page one.
+- Show only **who did what kind of action and when**: "Aye deleted an expense, 10:00". Never show or ask for a title, amount or note, the server does not send them.
+- Entries older than 1 year are not shown. `at` is UTC, show it in the device time zone.
+- Map `action` to a translated sentence (English, Burmese, Vietnamese). The list is closed. For a code you do not know, show a generic "did something". Codes live today: `space.create`, `member.join`, `expense.create`, `expense.update`, `expense.delete`, `expense.restore`, `topup.create`, `attendance.set`. Codes that arrive with later steps, map them now: `balance.reset`, `space.rename`, `member.leave`, `member.remove`, `member.role_change`, `space.transfer_ownership`, `request.create`, `request.approve`, `request.reject`, `request.cancel`.
+- Errors: `404 not_found` (not a member, drop the Space from the cache), `400 validation_failed` for a bad `limit` or `cursor`, `429`, `503`. It needs internet, show "Needs internet" offline.
+
+### 5.11 Who can do what (server enforced, hide the rest)
+| Action | Owner | Editor | Reader |
+|---|---|---|---|
+| Add, edit expense, set attendance (anyone's) | yes | yes | no |
+| Delete, restore an expense | yes, no approval | by request (step 7), not yet | no |
+| Record a top-up | yes | no | no |
+| Read summary, members, history, activity | yes | yes | yes |
+
 ## 6. Planned server decisions you can rely on (defaults, the owner may change them)
 
-1. Attendance: Owner and Editor set it for anyone, per `features/ledger/spec.md`. Members do not set their own yet (BUSINESS_LOGIC 7.1 says they may). Do not build a self toggle for Viewers.
+1. Attendance: Owner and Editor set it for anyone, per `features/ledger/spec.md`. Do not build a self toggle for Readers.
 2. `summary.days` lists only days with an expense. Use `GET days` when you need zeros.
 3. `needed` is the number of voters for `delete_space` and 1 for `ownership_transfer`. For `removal` it is more than half of the voters (1 voter needs 1, 2 voters need 2), and the requester already counts as one approval.
 4. `history` cursor is opaque. Do not parse it.
@@ -158,7 +191,7 @@ Owner only. Show what will be cleared (status and `lastReset`), say credits and 
 
 ## 7. Not in this API
 
-Push notifications (phase 12), `SPECIFIC` allocation, categories, receipt photos, export, audit feed screen, top-up requests and correcting a top-up, "approve new members", Universal Links.
+Push notifications (phase 12), `SPECIFIC` allocation, categories, receipt photos, export, top-up requests and correcting a top-up, "approve new members", Universal Links.
 
 ## 8. Switching from the fake repositories
 
@@ -169,7 +202,8 @@ Push notifications (phase 12), `SPECIFIC` allocation, categories, receipt photos
    - L1, L4: add an expense, status and 33,334 / 33,333 / 33,333 split come from the server.
    - L2, L3, L25 (17.27): red then green running balance.
    - L5, L6, L9: another member edits, stale `version`, the same create sent three times gives `201`, `200`, `200` and one row.
-   - L10, L11, L12, L13: Viewer and non-collector rules, a top-up repays the oldest Advance first.
+   - L10, L11, L12, L13: Reader writes are `forbidden`, an Editor can pay a `FUND` expense with any member as payer, an Editor top-up and an Editor delete are `forbidden`, an Owner top-up repays the oldest Advance first.
+   - AL1 to AL5 (`features/ledger/activity.md`): the activity screen.
    - L14, L15: attendance changes shares, Viewer gets `forbidden`.
    - L16 to L19, L28, L29 (17.24, 17.26): daily and History views, weeks, months and years add up.
    - L26, L27 (17.28): reset forgives, old entries are `period_locked`, non-Owner gets `403`.

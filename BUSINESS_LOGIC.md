@@ -12,6 +12,15 @@ Items marked **[DEFAULT]** are assumptions I added to fill gaps. Items marked **
 
 ---
 
+## 0.11 Owner decisions of 2026-12-14 (these override anything below that disagrees)
+1. **Three roles only: Owner, Editor, Reader (API value `viewer`).** There is **no collector role**. Sections 3.2, R-EXP-2, the "collector" columns of 3.3 and every "collector only" rule below are replaced by the rules here. The `isCollector` field is no longer sent.
+2. **Owner can do anything without approval from anyone.** The other members are told by notification (notifications come in a later phase) and every action is written to the activity log.
+3. **Top-ups (record cash received from a member): Owner only.**
+4. **Editor can add, edit, and set any member's attendance, and can record an expense that another member paid (`payerId`).** A `FUND` expense may be paid by any active member.
+5. **Deleting an expense:** the Owner deletes directly, no approval. An **Editor's delete needs approval from another Editor or the Owner** (the requests feature, API step 7). Until requests ship the server accepts delete and restore from the Owner only. A Reader never writes.
+6. **Status colour:** when Advances are above the Fund (`over` > 0) the status is **red**.
+7. **Activity log:** every action in a Space is recorded (who, what kind of action, when). All members can read it, a Reader included. The app shows only who did what kind of action and when, never an expense title, amount or note. Entries older than **1 year** are not shown and are purged. See `features/ledger/activity.md`.
+
 ## 1. Goals and Non-Goals
 
 **Goals**

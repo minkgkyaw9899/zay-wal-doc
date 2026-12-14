@@ -45,7 +45,7 @@ Version 0.4, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs de
 | 400 | Malformed or invalid input | `validation_failed`, `weak_password` |
 | 401 | Not signed in, bad or expired credentials | `invalid_credentials`, `token_invalid`, `token_expired` |
 | 403 | Signed in but not allowed | `forbidden` |
-| 404 | Not found (or hidden) | `not_found` |
+| 404 | Not found (or hidden), or a member id that is not an active member of the Space | `not_found`, `member_not_found` |
 | 405 | Wrong method for a known path, sends an `Allow` header | `method_not_allowed` |
 | 409 | State conflict | `conflict` |
 | 410 | Code or token expired | `otp_expired`, `token_expired` |

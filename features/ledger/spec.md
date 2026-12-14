@@ -2,6 +2,15 @@
 
 Rules: BUSINESS_LOGIC 3.3 (permissions), 5.2 (expenses), 5.3, 6 (cycle), 7.2 (shares), 7.4 (Fund and Advances), 7.5 (status), 7.9 (exact amounts), 11 (audit), 13. No business rule changes.
 
+## Contract changes of 2026-12-14 (read before the sections below, they win)
+- **Roles:** Owner, Editor, Reader (`viewer`). No collector. `Member.isCollector` is removed. See BUSINESS_LOGIC 0.11.
+- `POST topups`: **Owner only** (`403 forbidden` for Editor and Reader). `collector_required` is **removed**: a `FUND` expense can be paid by any active member.
+- `POST expenses/{id}/delete` and `/restore`: **Owner only** for now (`403 forbidden` otherwise). An Editor's delete becomes a request (API step 7).
+- **Client ids are unique per Space.** The same `id` in another Space is a new expense there. A replay in the same Space with the same body answers `200` with the original. A different body or a different caller answers `409 conflict`.
+- New codes: `member_not_found` **404** (the member id is not an active member of the Space, on top-up, attendance or `payerId`), `rate_limited` **429** on writes (`Retry-After` header and `details.retryAfter`, budgets per user and per Space).
+- Over is red: `status.over > 0` is the red state.
+- New endpoint `GET /v1/spaces/{spaceId}/activity`, see `activity.md`.
+
 ## Current contract (BUSINESS_LOGIC 0.10): read this first
 This file grew in layers. Slices 1 to 2 below were written for weekly billing cycles, which were **removed** (BUSINESS_LOGIC 0.9). Where a slice section and this section disagree, **this section and "Slice 3" win**. Slice 4 (members, roles, requests) is in `features/spaces/spec.md`.
 
@@ -15,7 +24,7 @@ This file grew in layers. Slices 1 to 2 below were written for weekly billing cy
 | `GET members?month=YYYY-MM` | member | Any past month. Member has `share`, `paidIn`, `balance` since the last reset and `monthShare`. |
 | `GET expenses?date=` | member | One day, oldest first. |
 | `POST expenses`, `expenses/{id}/update`, `.../delete`, `.../restore` | Owner, Editor | Reply `{ expense, summary }`. Idempotent create by client `id`. |
-| `GET topups`, `POST topups` | member, collector | List since the last reset. Reply `{ topUp, summary }`. |
+| `GET topups`, `POST topups` | member (`POST`: Owner only) | List since the last reset. Reply `{ topUp, summary }`. |
 | `GET days/{date}`, `POST days/{date}/attendance` | member, Owner/Editor | Reply `{ day, summary }`. |
 | `GET days?from&to&payerId` | member | At most 62 days, any age, newest first. |
 | `GET history?from&to&group=week\|month\|year&cursor` | member | `{ items, nextCursor, total, resets }`. |
@@ -25,7 +34,7 @@ Plus, from `features/spaces/spec.md` Slice 4: `rename`, `members/{id}/role`, `re
 
 **Changed shapes:** every write reply carries `summary` where it carried `cycle`. `ExpenseResult = { expense, summary }`, `TopUpResult = { topUp, summary }`, `AttendanceResult = { day, summary }`.
 
-**Errors:** `period_locked` 422 (date before last month or before the last reset), `date_in_future` 422, plus the existing `version_conflict`, `collector_required`, `forbidden`, `not_found`, `validation_failed`.
+**Errors:** `period_locked` 422 (date before last month or before the last reset), `date_in_future` 422, plus the existing `version_conflict`, `forbidden`, `not_found`, `validation_failed`.
 
 **Open items:** only the current and previous month can be asked for in `summary`, and edits are limited to the same window (6.4).
 
@@ -33,10 +42,10 @@ Plus, from `features/spaces/spec.md` Slice 4: `rename`, `members/{id}/role`, `re
 - **Cycle:** one open cycle per Space (6.1). The client shows it, it never creates or closes it in this slice. The server creates the first cycle with the Space (start = creation date in the Space timezone).
 - **Cost status (7.5):** `available = fundAtStart + topUps`, `spent`, `over = outstanding Advances`. Over: red, icon, "Over by N". Within: green, icon, "N left". Equal is green with 0 left. All numbers come from the server.
 - **Daily totals:** one row per date in the cycle that has at least one expense: `date` (Space timezone, `YYYY-MM-DD`), `total`, `count`. Newest first. Deleted expenses are not counted.
-- **Add expense (Owner, Editor):** `amount` (positive integer), `fundingSource` (`FUND` default, `PERSONAL`), `date` (default today in the Space timezone, within the open cycle), `payerId` (default me), optional `note` (max 200 chars). Allocation is always `SHARED` in this slice. R-EXP-2: a `FUND` expense must have a collector as payer. If I am not a collector and keep `FUND`, I choose a collector as payer (`GET members` gives `isCollector`). `PERSONAL` creates an Advance for the payer (R-FUND-2).
+- **Add expense (Owner, Editor):** `amount` (positive integer), `fundingSource` (`FUND` default, `PERSONAL`), `date` (default today in the Space timezone, within the open cycle), `payerId` (default me), optional `note` (max 200 chars). Allocation is always `SHARED` in this slice. Any active member may pay a `FUND` expense (2026-12-14, no collector role). `PERSONAL` creates an Advance for the payer (R-FUND-2).
 - **Edit / delete:** Owner and Editor, any expense in the open cycle (5.3), with `version`. Stale version: `409 version_conflict` with the latest expense in `details.current`, the client shows it and asks. Delete is a soft delete. `restore` brings it back (undo) while the cycle is open.
 - **My total (7.5 member card):** `yourCost` (my share), `paidIn`, `overBy = max(0, yourCost - paidIn)`, `credit = max(0, paidIn - yourCost)`. Extra and "please pay" arrive with top-up requests (slice 2).
-- **Members:** list of active members with `displayName`, `role`, `isCollector`, `isMe` (true for the caller, so the client can default the payer), `share`, `paidIn`, `balance`. Everyone can read it (3.3).
+- **Members:** list of active members with `displayName`, `role`, `isMe` (true for the caller, so the client can default the payer), `share`, `paidIn`, `balance`. Everyone can read it (3.3).
 - **Shares:** server computes with 7.2 (person-days, largest remainder, sum exact). With no attendance data every member is present every day.
 - **Viewer:** read only. Add, edit, delete answer `403 forbidden`.
 
@@ -64,7 +73,7 @@ Expense = { "id": "uuid", "amount": 15000, "fundingSource": "FUND|PERSONAL", "al
             "payer": { "id": "uuid", "displayName": "Aye" }, "date": "YYYY-MM-DD", "note": "Rice",
             "createdBy": { "id": "uuid", "displayName": "Aye" }, "version": 3,
             "deleted": false, "createdAt": "RFC 3339", "updatedAt": "RFC 3339" }
-Member  = { "id": "uuid", "displayName": "Aye", "role": "owner|editor|viewer", "isCollector": true, "isMe": true,
+Member  = { "id": "uuid", "displayName": "Aye", "role": "owner|editor|viewer", "isMe": true,
             "share": 31111, "paidIn": 25000, "balance": -6111 }
 ```
 `status.over` and `status.left` are never both above 0. `spent`, `available` and the member numbers obey the invariants in 13 (`F >= 0`, `AO >= 0`, `sum of balances = F - AO`).
@@ -78,7 +87,6 @@ Error codes (in addition to CONVENTIONS):
 | `not_found` | 404 | Space, expense or member not visible to the caller |
 | `version_conflict` | 409 | stale `version`, `details.current` holds the latest Expense |
 | `cycle_closed` | 422 | date or expense belongs to a closed cycle (6.4) |
-| `collector_required` | 422 | `FUND` with a payer who is not a collector (R-EXP-2) |
 | `date_out_of_cycle` | 422 | date is outside the open cycle or before the payer joined |
 
 ## Acceptance scenarios (extend BUSINESS_LOGIC 17, numbers assigned on merge)
@@ -92,12 +100,12 @@ L7. Closed cycle (17.14): dating an expense in a closed cycle answers `cycle_clo
 L8. Delete and undo: delete lowers the day total, Undo restores it, one expense remains.
 L9. Idempotent add: the same `id` and body sent three times creates one expense.
 L10. Viewer: add, edit and delete answer `forbidden`, the app hides the buttons.
-L11. Not a collector: Editor who is not a collector adds `FUND` with themself as payer, gets `collector_required`.
+L11. FUND payer (2026-12-14): an Editor adds `FUND` with themself as payer and it succeeds, there is no collector role.
 
 ## Slice 1.1 (added 2026-12-12 at the product owner's request): top-ups, day detail, attendance per day
 Rules: BUSINESS_LOGIC 3.3, 7.1 (attendance), 7.2 (shares), 7.4 R-FUND-3, 7.6 (collecting, tracking only), 13.
 
-- **Top-up (collector only):** a collector records cash received from a member: `memberId`, `amount` (positive integer), `date` (default today, inside the open cycle), client `id`. R-FUND-3 on the server: the amount first repays outstanding Advances (oldest first), the rest goes to the Fund, and the member's `paidIn` grows by the full amount. A non-collector gets `403 forbidden`. Everyone can read the list. Correcting a wrong top-up is out of scope (needs the dispute and reversal rules in 7.6).
+- **Top-up (Owner only):** the Owner records cash received from a member: `memberId`, `amount` (positive integer), `date` (default today, inside the open cycle), client `id`. R-FUND-3 on the server: the amount first repays outstanding Advances (oldest first), the rest goes to the Fund, and the member's `paidIn` grows by the full amount. A non-collector gets `403 forbidden`. Everyone can read the list. Correcting a wrong top-up is out of scope (needs the dispute and reversal rules in 7.6).
 - **Ledger order:** the Fund and Advances are replayed in the order entries were recorded (`createdAt`), not by their date field. A top-up repays the Advances outstanding when it is recorded, even if it is dated earlier.
 - **Day detail:** for one day the client shows the day `total`, how many members were present, and `perPerson`: that day's total split equally among the members present that day, largest remainder, sums exactly to the total. It is informational. A member's real share for the cycle stays person-days over the whole cycle (7.2), because bulk groceries are eaten over several days. The screen says so in one sentence.
 - **Attendance per day (7.1):** each member is `present` by default. Owner and Editors set it for anyone, Viewers cannot (3.3). Setting someone absent removes them from that day's split and from the cycle's person-days. Every change answers with the new `cycle` numbers. Closed cycle: `cycle_closed`.
@@ -105,7 +113,7 @@ Rules: BUSINESS_LOGIC 3.3, 7.1 (attendance), 7.2 (shares), 7.4 R-FUND-3, 7.6 (co
 | Endpoint | Who | Request | Success |
 |---|---|---|---|
 | `GET /v1/spaces/{spaceId}/topups` | member | none | `200 { items: [TopUp] }` (open cycle, newest first) |
-| `POST /v1/spaces/{spaceId}/topups` | collector | `{ id?, memberId, amount, date? }` | `201 { topUp, cycle }`, replay `200`, `id` collision `409 conflict` |
+| `POST /v1/spaces/{spaceId}/topups` | Owner | `{ id?, memberId, amount, date? }` | `201 { topUp, cycle }`, replay `200`, `id` collision `409 conflict` |
 | `GET /v1/spaces/{spaceId}/days/{date}` | member | none | `200 { day }` |
 | `POST /v1/spaces/{spaceId}/days/{date}/attendance` | Owner, Editor | `{ memberId, present }` | `200 { day, cycle }` |
 
@@ -116,16 +124,16 @@ Day   = { "date": "YYYY-MM-DD", "total": 90000, "presentCount": 3, "perPerson": 
 ```
 `members[].share` is that member's part of the day (0 when absent). Same error codes as the rest of this spec, plus `validation_failed` for a bad amount, date or unknown member.
 
-Scenarios: L12 collector records 25,000 from B with an open Advance of 20,000: Advance repaid, 5,000 to the Fund, B's `paidIn` +25,000 (17.9). L13 an Editor who is not a collector records a top-up: `forbidden` (17.11). L14 D marked absent on one day: that day's `perPerson` rises, D's cycle share drops, the shares still sum to the cost (17.2). L15 Viewer toggles attendance: `forbidden`.
+Scenarios: L12 the Owner records 25,000 from B with an open Advance of 20,000: Advance repaid, 5,000 to the Fund, B's `paidIn` +25,000 (17.9). L13 an Editor records a top-up: `forbidden` (17.11). L14 D marked absent on one day: that day's `perPerson` rises, D's cycle share drops, the shares still sum to the cost (17.2). L15 Viewer toggles attendance: `forbidden`.
 
 ## Slice 2 (added 2026-12-14): top tabs, daily filter, quick add, history
 Rules: BUSINESS_LOGIC 6.6, 6.7 (R-HIST-1 to 5), 3.3, 5.2, 7.5. No change to money rules.
 
 **Space screen.** The cost status card stays on top. Under it, four top tabs (a scrollable tab strip so labels never clip):
 1. **Daily spend:** one row per day with that day's total (empty days show 0 and "Nothing recorded"). Filter by period (this cycle, last 7 days, date range) and by payer. A `+` on each row adds an expense for that day (Owner and Editor). A date picker opens any day of the cycle.
-2. **Top-ups and people:** the fund (collected, record top-up for collectors), my breakdown, every member's cost (share), paid in and over or left, and the top-up list.
+2. **Top-ups and people:** the fund (collected, record top-up for the Owner), my breakdown, every member's cost (share), paid in and over or left, and the top-up list.
 3. **History:** a Weeks, Months, Years switch. Weeks rows are cycles and open a cycle detail. Month and year rows are totals only.
-4. **Settings:** Space info, members (name, role, Collector mark, no email), Invite members (Owner, Editor), Leave space, Delete space (Owner). Rules in BUSINESS_LOGIC 10.5. Rename, role and collector changes, ownership transfer and archive are later.
+4. **Settings:** Space info, members (name, role, no email), Invite members (Owner, Editor), Leave space, Delete space (Owner). Rules in BUSINESS_LOGIC 10.5. Rename, role and collector changes, ownership transfer and archive are later.
 
 | Endpoint | Who | Request | Success |
 |---|---|---|---|
@@ -172,7 +180,7 @@ summary = { "period": { "month": "2026-12", "startDate": "2026-12-01", "endDate"
             "me":     { "yourCost": 25467, "paidIn": 25000, "overBy": 467, "credit": 0, "monthCost": 25467 },
             "days":   [ { "date": "2026-12-14", "total": 8000, "count": 1 } ],
             "lastReset": { "date": "2026-11-20", "left": 4000, "over": 0, "note": "New year" } }
-Member  = { "id": "uuid", "displayName": "Aye", "role": "editor", "isCollector": false, "isMe": false,
+Member  = { "id": "uuid", "displayName": "Aye", "role": "editor", "isMe": false,
             "share": 25467, "monthShare": 25467, "paidIn": 25000, "balance": -467 }
 HistoryRow = { "key": "2026-12-07 | 2026-12 | 2026", "group": "week|month|year",
                "startDate": "YYYY-MM-DD", "endDate": "YYYY-MM-DD", "spent": 120000, "topUps": 100000, "expenseCount": 14 }
