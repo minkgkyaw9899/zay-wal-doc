@@ -131,7 +131,7 @@ Supersedes every "cycle" part of slices 1 to 2. Rules: BUSINESS_LOGIC 0.9 sectio
 | Endpoint | Replaces | Notes |
 |---|---|---|
 | `GET /v1/spaces/{spaceId}/summary?month=YYYY-MM` | `GET .../cycle` | `month` optional, default the current month in the Space timezone. Only the current and previous month are allowed, else `400 validation_failed`. |
-| `GET .../members?month=YYYY-MM` | `GET .../members` | `month` optional (default current). Needed for the month detail in History. |
+| `GET .../members?month=YYYY-MM` | `GET .../members` | `month` optional (default current), any past month. `monthShare` is that month's share. Used by the History month row. |
 | `GET .../days?from&to&payerId` | same | Range may reach any month (at most 62 days, 3 years back), days outside the edit window are read-only. |
 | `GET .../history?from=YYYY-MM-DD&to=YYYY-MM-DD&group=week\|month\|year&cursor=` | `history?period=` | Range at most 3 years. Returns `{ items, nextCursor, total, resets }`. |
 | `POST .../reset` | new | Owner only. `{ confirmName, note? }`. `200 { lastReset, summary }`. `400 validation_failed` if `confirmName` is not exact, `403 forbidden` for non-Owner. |
@@ -139,7 +139,7 @@ Supersedes every "cycle" part of slices 1 to 2. Rules: BUSINESS_LOGIC 0.9 sectio
 All writes (`expenses`, `topups`, `days/{date}/attendance`) now answer with `summary` where they answered with `cycle`, and refuse a date outside the edit window (6.4) with `422 period_locked` (before last month or before the last reset) or `422 date_in_future`.
 
 ```json
-summary = { "period": { "month": "2026-12", "startDate": "2026-12-01", "endDate": "2026-12-31", "editable": true },
+summary = { "period": { "month": "2026-12", "startDate": "2026-12-01", "endDate": "2026-12-31", "editableFrom": "2026-11-01" },
             "status": { "available": 100000, "spent": 95500, "over": 0, "left": 4500 },
             "month":  { "spent": 95500, "topUps": 100000 },
             "me":     { "yourCost": 25467, "paidIn": 25000, "overBy": 467, "credit": 0, "monthCost": 25467 },
@@ -152,7 +152,7 @@ HistoryRow = { "key": "2026-12-07 | 2026-12 | 2026", "group": "week|month|year",
 history   = { "items": [HistoryRow], "nextCursor": null, "total": { "spent": 0, "topUps": 0, "expenseCount": 0 },
               "resets": [ { "date": "2026-11-20", "left": 4000, "over": 0, "note": "New year" } ] }
 ```
-`status` is the running balance since `lastReset` (6.2): `available` all top-ups, `spent` all costs, `over` outstanding Advances, `left` the Fund when `over` is 0. `status.over` and `status.left` are never both above 0. `month` is this calendar month's spending and top-ups only. `me` and each member's `share`, `paidIn`, `balance` are also since the last reset, while `monthShare` and `monthCost` are this month only (7.2). `lastReset` is null when the Space was never reset. `editable` is false for a month outside the edit window.
+`status` is the running balance since `lastReset` (6.2): `available` all top-ups, `spent` all costs, `over` outstanding Advances, `left` the Fund when `over` is 0. `status.over` and `status.left` are never both above 0. `month` is this calendar month's spending and top-ups only. `me` and each member's `share`, `paidIn`, `balance` are also since the last reset, while `monthShare` and `monthCost` are this month only (7.2). `lastReset` is null when the Space was never reset. `editableFrom` is the first day that accepts changes (first of last month, or the last reset date if later). A day is editable when it is on or after `editableFrom` and not after today (6.4).
 
 Week keys are the Monday date. Week and month groups are clipped to the range (R-HIST-2). A month row opens `members?month=` for that month.
 
