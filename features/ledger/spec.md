@@ -121,7 +121,7 @@ HistoryRow = { "key": "cycle id | 2026-12 | 2026", "period": "cycle|month|year",
 Errors: as above, plus `not_found` for an unknown `cycleId`. A former member gets `404`.
 
 Scenarios: L20 Settings shows info and members without emails. L21 Owner opens Delete with an open Advance and activity today: both reasons shown, nothing deleted, `delete` answers `422 delete_blocked` (17.25). L22 Editor sees no Delete (`forbidden` if called, 17.21). L23 the Owner has no Leave button and `leave` answers `owner_must_transfer`. L24 after Delete succeeds the Space leaves the list.
-Scenarios: L16 daily list shows empty days as 0 and a filter by payer changes day totals but not the status card (17.24). L17 quick add on yesterday's row opens the sheet with that date and saves to that day. L18 History weeks row of a closed cycle equals its snapshot, month totals equal the sum by expense date (17.25). L19 Viewer sees all three tabs but no `+` and no Record top-up.
+Scenarios: L16 daily list shows empty days as 0 and a filter by payer changes day totals but not the status card (17.24). L17 quick add on yesterday's row opens the sheet with that date and saves to that day. L18 History weeks row of a closed cycle equals its snapshot, month totals equal the sum by expense date (17.26). L19 Viewer sees all three tabs but no `+` and no Record top-up.
 
 ## Flagged concerns
 - **Money correctness:** shares, Fund and Advances are server only. A client preview that disagrees with the server is a client bug. Human review for all money code.
