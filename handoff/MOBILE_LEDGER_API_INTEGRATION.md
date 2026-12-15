@@ -4,21 +4,30 @@ Written 2026-12-14 for the server plan `ZayWalServer/docs/plans/ledger.md` (appr
 
 ## 0. Status: read this before coding
 
-**Steps 3 and 3b are built and verified on the server, on the branch `feat/ledger-writes`. They are live on the dev server only after the server owner merges that PR** (the server developer tells you). Steps 4 to 8 are not built. Do not point a build at an endpoint until its row says "live". Base URL and CA trust are in `MOBILE_AUTH_API_INTEGRATION.md`.
+**Steps 3 to 8 are built, reviewed and live on the dev server (the one the server developer runs with `make up`).** They are in server PRs not merged yet (steps 3 and 3b in PR #5, steps 4 to 8 in the next one), so a shared or hosted server does not have them until the owner merges. Base URL and CA trust are in `MOBILE_AUTH_API_INTEGRATION.md` (iOS simulator `https://localhost:8443`, Android emulator `https://10.0.2.2:8443`). Step 8 is hooks only: no push, no email, nothing for the client to call.
 
 | Step | Endpoints | Status |
 |---|---|---|
 | 1 | Schema only, no endpoints | merged |
 | 2 | Ledger engine (no endpoints) | built, PR open |
-| 3 | Write: `expenses` (create, update, delete, restore), `topups`, `days/{date}/attendance` | **built, verified, awaiting merge** |
-| 3b | `GET activity` (Space activity log) | **built, verified, awaiting merge** |
-| 4 | Read: `summary`, `members`, `expenses?date`, `topups`, `days/{date}`, `days`, `history` | not started |
-| 5 | `reset` | not started |
-| 6 | `GET space` (no cycle fields), `rename`, `members/{id}/role`, `delete-check`, `leave` | not started |
-| 7 | `requests` (create, list, approve, reject, cancel), `GET /v1/requests/open-count`. Editor delete becomes a request here | not started |
-| 8 | Notification hooks only. No push in this phase | not started |
+| 3 | Write: `expenses` (create, update, delete, restore), `topups`, `days/{date}/attendance` | **live** |
+| 3b | `GET activity` (Space activity log) | **live** |
+| 4 | Read: `summary`, `members`, `expenses?date`, `topups`, `days/{date}`, `days`, `history` | **live** |
+| 5 | `reset` | **live** |
+| 6 | `GET space` (with `joinedAt`, no cycle fields), `GET /v1/spaces` newest `joinedAt` first, `rename`, `members/{id}/role`, `delete-check`, `leave` | **live** |
+| 7 | `requests` (create, list, approve, reject, cancel), `GET /v1/requests/open-count`. Types `removal`, `delete_space`, `ownership_transfer`, `expense_delete` | **live** |
+| 8 | Notification hooks only. No push in this phase | built, nothing to integrate |
 
-Until step 4 ships there is no `GET` for the ledger, so the only way to show data is the `summary` that every write returns. Build the writes and the activity screen first, then the reads as they go live.
+**Dev data (`make seed`, all passwords and ids in the server `docs/run-guide.md` section 7).** Five fake accounts `demo`, `aye`, `minh`, `viewer`, `empty` @example.com. The Space **Ledger Demo** (`5eed0004-0000-4000-8000-000000000004`, owner demo, editors aye and minh, reader viewer) has 45 days of expenses, 7 top-ups, absences, one reset on a past day and a filled activity log, status green. **Our House** (`5eed0001-...`) is red (expenses, no top-up). **Trip to Hanoi** has a PERSONAL Advance. **Solo** is empty. Do not rely on exact amounts, the seed can change. Create your own Space for destructive tests (reset, delete).
+
+### 0.2 Changes after the first version of this guide (2026-12-14)
+- **The Owner cannot be removed by a request.** `POST requests` with `type: removal` and the Owner as target answers `403 owner_role_locked`. Hide "Remove" on the Owner's row. The Owner leaves by transferring ownership then `leave` (section 5.6, BUSINESS_LOGIC 9.4). Section 6 item 5 is replaced by this.
+- **Editor delete of an expense is a request:** `POST requests { id, type: "expense_delete", targetExpenseId, version }` as an Editor. One approval from another Editor or the Owner deletes it (the Request has `targetExpenseId`, other types omit the field). The requester cannot approve their own (`403 not_a_voter`, so `canVote` is false for them). `GET expenses?date` omits soft-deleted expenses, keep a deleted one from the delete reply if you show Undo. The Owner keeps using `expenses/{id}/delete` directly, and an Owner who posts the request gets it completed at once. A stale `version` is `409 version_conflict`.
+- **The Owner acts without approval** on `removal` (of anyone else) and `delete_space`: the reply is already `approved` with `approvals` 0 and `needed` 0. `delete_space` still obeys the delete check (`delete_blocked` with `details.reasons`). After it the Space answers `404` to everyone, drop it from the cache.
+- **Lists are capped:** `GET requests` returns at most 200 newest requests, `topups` 500, `expenses?date` 200.
+- **Reset, requests and role changes are rate limited** like writes (`429 rate_limited`, `Retry-After`). Defaults 60 per user and 120 per Space per minute for management and requests.
+- **Extra `details.fields` values:** `range_too_large`, `too_old`, `mismatch` (reset `confirmName`), `required`, `invalid`.
+- Fields that do not belong to a request type (for example `targetMemberId` on `delete_space`) are `400 validation_failed`.
 
 ### 0.1 Owner decisions of 2026-12-14 that change this guide (BUSINESS_LOGIC 0.11)
 1. **Three roles: Owner, Editor, Reader** (API `viewer`). **No collector.** Remove every collector UI and do not read `isCollector` (it is no longer sent).
@@ -143,7 +152,7 @@ The server replays the Fund and Advances in the order entries were **recorded**,
 - There is no collector. Top-ups are the Owner's. Do not show a collector mark.
 
 ### 5.7 Requests
-Types: `removal`, `delete_space`, `ownership_transfer`. Rules are in `features/spaces/spec.md` Slice 4 and BUSINESS_LOGIC 9.2, 9.2a, 10.2, 10.3.
+Types: `removal`, `delete_space`, `ownership_transfer`, `expense_delete` (see 0.2). Rules are in `features/spaces/spec.md` Slice 4 and BUSINESS_LOGIC 9.2, 9.2a, 10.2, 10.3.
 - **The client never decides an outcome.** Show `approvals` of `needed`, `myVote`, `canVote`, `canCancel` exactly as sent. After approve, reject or cancel, replace the request with the reply and refresh `summary` or `members` if the request completed.
 - A vote can change from approve to reject until the request completes, never the other way. The same vote twice is `already_voted`.
 - Finished requests stay listed for 30 days (`status=closed`).
@@ -186,7 +195,7 @@ One screen per Space, a tab placed before Settings, readable by every member inc
 2. `summary.days` lists only days with an expense. Use `GET days` when you need zeros.
 3. `needed` is the number of voters for `delete_space` and 1 for `ownership_transfer`. For `removal` it is more than half of the voters (1 voter needs 1, 2 voters need 2), and the requester already counts as one approval.
 4. `history` cursor is opaque. Do not parse it.
-5. Removing an Owner by vote moves ownership to the longest-tenured active Editor. If there is no Editor the contract has no code yet, the server plans `409 conflict` and a doc change. Treat it as "cannot remove" for now.
+5. The Owner cannot be removed by a request (see 0.2).
 6. Former members: their shares are charged through the leave date inclusive. They disappear from `members` for months after they left.
 
 ## 7. Not in this API

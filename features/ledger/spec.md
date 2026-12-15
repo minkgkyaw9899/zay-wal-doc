@@ -22,7 +22,7 @@ This file grew in layers. Slices 1 to 2 below were written for weekly billing cy
 |---|---|---|
 | `GET summary?month=YYYY-MM` | member | `{ period, status, month, me, days, lastReset }`. Only the current and previous month. |
 | `GET members?month=YYYY-MM` | member | Any past month. Member has `share`, `paidIn`, `balance` since the last reset and `monthShare`. |
-| `GET expenses?date=` | member | One day, oldest first. |
+| `GET expenses?date=` | member | One day, oldest first. Soft-deleted expenses are not listed, so the list matches the day total (a client that shows Undo keeps the deleted one from the delete reply). |
 | `POST expenses`, `expenses/{id}/update`, `.../delete`, `.../restore` | Owner, Editor | Reply `{ expense, summary }`. Idempotent create by client `id`. |
 | `GET topups`, `POST topups` | member (`POST`: Owner only) | List since the last reset. Reply `{ topUp, summary }`. |
 | `GET days/{date}`, `POST days/{date}/attendance` | member, Owner/Editor | Reply `{ day, summary }`. |
@@ -56,7 +56,7 @@ All endpoints need `Authorization: Bearer <accessToken>`, use the envelope in `a
 |---|---|---|---|
 | `GET /v1/spaces/{spaceId}/cycle` | member | none | `200 { cycle, status, me, days }` |
 | `GET /v1/spaces/{spaceId}/members` | member | none | `200 { items: [Member] }` |
-| `GET /v1/spaces/{spaceId}/expenses?date=YYYY-MM-DD` | member | none | `200 { items: [Expense] }` (one day, oldest first, at most 200) |
+| `GET /v1/spaces/{spaceId}/expenses?date=YYYY-MM-DD` | member | none | `200 { items: [Expense] }` (one day, oldest first, at most 200, soft-deleted expenses omitted) |
 | `POST /v1/spaces/{spaceId}/expenses` | Owner, Editor | `{ id?, amount, fundingSource, payerId?, date?, note? }` | `201 { expense, cycle }`, replay `200`, `id` collision `409 conflict` |
 | `POST /v1/spaces/{spaceId}/expenses/{expenseId}/update` | Owner, Editor | `{ version, amount, fundingSource, payerId, date, note }` | `200 { expense, cycle }` |
 | `POST /v1/spaces/{spaceId}/expenses/{expenseId}/delete` | Owner, Editor | `{ version }` | `200 { expense, cycle }` |

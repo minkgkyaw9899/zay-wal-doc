@@ -27,16 +27,17 @@ Entries older than **1 year** are not shown, and the server purges them.
 | `expense.restore` | restored an expense | live |
 | `topup.create` | recorded a top-up | live |
 | `attendance.set` | changed attendance | live |
-| `balance.reset` | reset the balance | later step |
-| `space.rename` | renamed the Space | later step |
-| `member.leave` | left the Space | later step |
-| `member.remove` | removed a member | later step |
-| `member.role_change` | changed a role | later step |
-| `space.transfer_ownership` | transferred ownership | later step |
-| `request.create` | asked for approval | later step |
-| `request.approve` | approved a request | later step |
-| `request.reject` | rejected a request | later step |
-| `request.cancel` | cancelled a request | later step |
+| `balance.reset` | reset the balance | live |
+| `space.rename` | renamed the Space | live |
+| `space.delete` | deleted the Space (Owner) | live |
+| `member.leave` | left the Space | live |
+| `member.remove` | removed a member | live |
+| `member.role_change` | changed a role | live |
+| `space.transfer_ownership` | transferred ownership | live |
+| `request.create` | asked for approval | live |
+| `request.approve` | approved a request | live |
+| `request.reject` | rejected a request | live |
+| `request.cancel` | cancelled a request | live |
 
 ## Scenarios
 - AL1. Owner adds an expense, an Editor edits it, the Owner deletes it. Any member reads three entries, newest first, with the right names, and no amount or note anywhere in the reply.

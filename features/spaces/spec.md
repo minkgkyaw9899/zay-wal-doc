@@ -83,10 +83,12 @@ Responses are wrapped like the rest of the API: `{ space }` for rename, `{ membe
 Request types
 - `removal`: needs `targetMemberId`. Starter: Owner or Editor. Voters: active members except the target. Done when approvals are more than half of voters (requester counts as one). An Owner rejection cancels it (unless the Owner is the target). Expires in 48 hours.
 - `delete_space`: Starter: Owner. The client sends `confirmName` with the stored Space name after a confirmation dialog (the user does not type it). Server runs `delete-check` first: `409 delete_blocked` with `details.reasons`. Voters: every other active member, all must approve. Expires in 7 days. With no other member it completes at once.
+- `expense_delete` (2026-12-14): body `{ id, type, targetExpenseId, version }`. Starter: an Editor (an Owner who posts it completes it at once). Needs one approval from another Editor or the Owner, never the requester. On approval the expense is soft deleted exactly like the ledger delete, with the approver as the activity actor. A stale `version` closes it with reason `version_conflict`. Expires in 7 days.
 - `ownership_transfer`: needs `targetMemberId` (an active member). Starter: Owner. Only the target votes and must approve. Expires in 7 days. On approval roles swap (old Owner becomes Editor).
 
 ```json
-Request = { "id": "uuid", "type": "removal|delete_space|ownership_transfer",
+Request = { "id": "uuid", "type": "removal|delete_space|ownership_transfer|expense_delete",
+            "targetExpenseId": "uuid or absent (expense_delete only)",
             "status": "open|approved|rejected|expired|cancelled",
             "requestedBy": { "id": "uuid", "displayName": "Aye" },
             "target": { "id": "uuid", "displayName": "Hla" },

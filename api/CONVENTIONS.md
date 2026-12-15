@@ -44,14 +44,14 @@ Version 0.4, 2026-12-11. Applies to every endpoint under `/v1`. Feature specs de
 | 200 / 201 | Success | |
 | 400 | Malformed or invalid input | `validation_failed`, `weak_password` |
 | 401 | Not signed in, bad or expired credentials | `invalid_credentials`, `token_invalid`, `token_expired` |
-| 403 | Signed in but not allowed | `forbidden` |
+| 403 | Signed in but not allowed | `forbidden`, `owner_role_locked`, `not_a_voter` |
 | 404 | Not found (or hidden), or a member id that is not an active member of the Space | `not_found`, `member_not_found` |
 | 405 | Wrong method for a known path, sends an `Allow` header | `method_not_allowed` |
-| 409 | State conflict | `conflict` |
+| 409 | State conflict | `conflict`, `version_conflict`, `request_exists`, `request_closed`, `already_voted`, `delete_blocked` (`details.reasons`) |
 | 410 | Code or token expired | `otp_expired`, `token_expired` |
 | 413 | Body larger than 1 MiB | `payload_too_large` |
 | 415 | `Content-Type` is not `application/json` | `unsupported_media_type` |
-| 422 | Valid shape but rejected by a rule | `otp_invalid`, `otp_locked` |
+| 422 | Valid shape but rejected by a rule | `otp_invalid`, `otp_locked`, `period_locked`, `date_in_future`, `owner_must_transfer` |
 | 429 | Rate limited, send `Retry-After` header and `details.retryAfter` | `rate_limited` |
 | 500 / 503 | Server fault, dependency down | `internal_error`, `unavailable` |
 

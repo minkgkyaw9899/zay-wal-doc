@@ -409,7 +409,7 @@ Money has to be exact in the ledger but practical in cash.
 - The member becomes a **former member** with balances intact (7.10).
 
 ### 9.2 Removal by vote [DECIDED, changed 0.10]
-The **Owner or an Editor** can start a removal request against any other member, including the Owner (see 9.4). A Viewer cannot start one but can vote.
+The **Owner or an Editor** can start a removal request against any other member except the Owner (the Owner cannot be removed by a request, see 9.4). The Owner removes anyone without a vote (0.11). A Viewer cannot start one but can vote.
 
 **Approval rule**
 - **Voters** are every active member except the target. The requester counts as the first approval.
@@ -435,10 +435,10 @@ Settings has a **Requests** list. Every member sees the open requests that need 
 - They stay listed in history, labelled "former".
 - Open dues remain valid. A collector can record a payment from them later.
 
-### 9.4 Owner or collector leaving or removed
-- Owner voluntary leave: must transfer ownership first.
-- Owner removed by vote: ownership auto-transfers to the longest-tenured active Editor. [DEFAULT]
-- If the departing member is the only collector, a handover to another collector is required first. If it cannot happen (removed), the new Owner becomes collector and the ledger flags the departed collector's last holding as "unconfirmed".
+### 9.4 Owner leaving or removed [changed 2026-12-14]
+- Owner voluntary leave: must transfer ownership first (`owner_must_transfer`).
+- The Owner cannot be removed by a request. A removal request that targets the Owner is refused (`403 owner_role_locked`). Ownership moves only through an accepted ownership transfer. This closes a takeover where an Editor removes the Owner in a small Space.
+- There is no collector (0.11), so there is no collector handover.
 - If no active member remains, the space becomes dormant (10.4).
 
 ---
@@ -557,7 +557,7 @@ Details: `features/offline/spec.md`.
 4. Invites expire in 24 hours, Owner and Editors can create them (8).
 5. Optional "approve new members" setting (8).
 6. Viewers can start and vote on removals (3.3).
-7. Owner removal auto-transfers ownership to the longest-tenured Editor (9.4).
+7. (Replaced 2026-12-14) The Owner cannot be removed by a request (9.4).
 8. Removed member keeps read-only access to their own final balance (9.2).
 9. 30-day soft delete, plus "archive anytime" (10.2).
 10. Account deletion blocked while dues or advances are open (4).
