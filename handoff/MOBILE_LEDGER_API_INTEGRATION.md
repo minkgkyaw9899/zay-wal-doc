@@ -27,6 +27,8 @@ Written 2026-12-14 for the server plan `ZayWalServer/docs/plans/ledger.md` (appr
 - **Lists are capped:** `GET requests` returns at most 200 newest requests, `topups` 500, `expenses?date` 200.
 - **Reset, requests and role changes are rate limited** like writes (`429 rate_limited`, `Retry-After`). Defaults 60 per user and 120 per Space per minute for management and requests.
 - **Extra `details.fields` values:** `range_too_large`, `too_old`, `mismatch` (reset `confirmName`), `required`, `invalid`.
+- **No `details.fields` for body type errors:** a wrong JSON type (an amount sent as a string or float) or an unknown field is `400 validation_failed` with `details` null. Show the generic message. Rules that fail on a valid type (amount 0, note too long) do carry `details.fields`.
+- **`expense_delete` with a stale `version` is `409 version_conflict` with `details` null** (no `details.current`, unlike `expenses/{id}/update`). Refresh the day's expenses and retry on top of the new version.
 - Fields that do not belong to a request type (for example `targetMemberId` on `delete_space`) are `400 validation_failed`.
 
 ### 0.1 Owner decisions of 2026-12-14 that change this guide (BUSINESS_LOGIC 0.11)
