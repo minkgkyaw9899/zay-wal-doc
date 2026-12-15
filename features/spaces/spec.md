@@ -89,6 +89,7 @@ Request types
 ```json
 Request = { "id": "uuid", "type": "removal|delete_space|ownership_transfer|expense_delete",
             "targetExpenseId": "uuid or absent (expense_delete only)",
+            "targetExpense": { "date": "YYYY-MM-DD", "amount": 15000, "note": "Rice or null" } /* absent unless expense_delete, still sent after the expense was deleted */,
             "status": "open|approved|rejected|expired|cancelled",
             "requestedBy": { "id": "uuid", "displayName": "Aye" },
             "target": { "id": "uuid", "displayName": "Hla" },
